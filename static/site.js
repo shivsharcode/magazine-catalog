@@ -1,0 +1,293 @@
+const $ = (s) => document.querySelector(s),
+  main = $("main"),
+  modal = $("dialog");
+const icons = await (await fetch("/static/icons.json")).json(),
+  I = (k) => icons[k];
+const art =
+  "graduation-cap drama utensils handshake megaphone shopping-bag briefcase-business users trophy monitor chart-column trending-up contact shield target settings camera notebook-pen network heart-handshake lightbulb mic leaf telescope smile code".split(
+    " ",
+  );
+const esc = (s) =>
+  String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+let { bodies, issues, user, accounts } = await (await fetch("/api")).json();
+let saved = JSON.parse(localStorage.folio || "[]"),
+  filter = 0,
+  turn,
+  back = "#home";
+const count = (n) => n + " publication" + (n === 1 ? "" : "s");
+const save = (id) =>
+  `<button class="save ${saved.includes(id) ? "marked" : ""}" data-save="${id}" aria-label="${saved.includes(id) ? "Remove from saved" : "Save publication"}" title="Save publication">${I("bookmark")}</button>`;
+const search = (placeholder) =>
+  `<label class="search">${I("search")}<input type="search" placeholder="${placeholder}" aria-label="${placeholder}"></label>`;
+function directory() {
+  let q = $(".search input").value.toLowerCase();
+  $(".cards").innerHTML =
+    bodies
+      .map((name, j) => {
+        if (
+          (filter && filter !== (j < 10 ? 1 : j < 22 ? 2 : 3)) ||
+          !name.toLowerCase().includes(q)
+        )
+          return "";
+        return `<a class="card" href="#body/${j}"><span class="tile t${j % 6}">${I(art[j])}</span><div><strong>${name}</strong><small>${count(issues.filter((x) => x.body === j).length)}</small></div>${I("arrow-up-right")}</a>`;
+      })
+      .join("") || "<p>No matching student bodies.</p>";
+}
+function home() {
+  main.innerHTML = `<section class="hero"><div class="label">Featured publication</div><h1>Halcyon</h1><a class="by" href="#body/0">Alumni Committee</a><p>June 2023 <b>·</b> Volume 5, Edition 2 <b>·</b> 12 pages</p><div class="row"><a class="btn" href="#read/1">${I("book-open")} Read issue</a>${save(1)}</div><a class="book" href="#read/1"><img alt="Halcyon cover" src="/static/cover.jpg"></a></section>
+<div class="heading"><h2>Student bodies</h2>${search("Search student bodies")}</div>
+<div class="tabs">${["All", "Committees", "Clubs", "Cells"].map((s, i) => `<button data-tab="${i}" class="${filter === i ? "active" : ""}">${s} <span>${[26, 10, 12, 4][i]}</span></button>`).join("")}</div><div class="cards"></div>`;
+  $(".search input").oninput = directory;
+  directory();
+}
+function listing(title, list) {
+  main.innerHTML = `<a class="back" href="#home">${I("arrow-left")} Student bodies</a><div class="heading"><h2>${title}</h2>${search("Search publications")}</div><div class="issues"></div>`;
+  function draw() {
+    const q = $(".search input").value.toLowerCase();
+    $(".issues").innerHTML =
+      list
+        .filter((x) =>
+          (x.title + bodies[x.body] + (x.id === 1 ? "June 2023" : ""))
+            .toLowerCase()
+            .includes(q),
+        )
+        .map(
+          (x) =>
+            `<article><a href="#read/${x.id}"><img src="/issue/${x.id}/cover" alt="Read ${esc(x.title)}"><h3>${esc(x.title)}${x.id === 1 ? " · June 2023" : ""}</h3></a><small>${bodies[x.body]} · ${x.pages} pages</small><div class="row"><a class="btn" href="#read/${x.id}">Read issue</a>${save(x.id)}${download(x)}</div></article>`,
+        )
+        .join("") ||
+      `<p>${q ? "No matching publications." : title === "Saved" ? "Use the bookmark icon to save issues on this device." : "No publications yet."}</p>`;
+  }
+  $(".search input").oninput = draw;
+  draw();
+}
+const download = (x) =>
+  x.download
+    ? `<a aria-label="Download PDF" title="Download PDF" href="/issue/${x.id}/download">${I("download")}</a>`
+    : "";
+function reader(x) {
+  let page = 1,
+    double = innerWidth > 760,
+    zoom = 1,
+    grid = false;
+  main.innerHTML = `<section id="reader"><div class="bar"><a href="${back}" aria-label="Close reader">${I("x")}</a><strong>${esc(x.title)}</strong>${download(x)}${save(x.id)}</div><div id="stage"></div><div class="bar controls">${["chevron-left", "chevron-right", "file-text", "grid-2x2", "zoom-out", "zoom-in", "maximize"].map((k, i) => `<button aria-label="${["Previous", "Next", "Toggle spread", "Thumbnails", "Zoom out", "Zoom in", "Fullscreen"][i]}">${I(k)}</button>`).join("")}<input aria-label="Page" type="range" min="1" max="${x.pages}"><output></output></div></section>`;
+  const stage = $("#stage"),
+    range = $(".controls input"),
+    buttons = [...document.querySelectorAll(".controls button")];
+  function draw() {
+    if (double && page > 1) page -= page % 2;
+    const end = double && page > 1 ? Math.min(page + 1, x.pages) : page;
+    range.value = page;
+    $("output").textContent =
+      (end === page ? page : page + "–" + end) + " / " + x.pages;
+    buttons[0].disabled = page === 1;
+    buttons[1].disabled = end === x.pages;
+    buttons[2].classList.toggle("on", double);
+    buttons[3].classList.toggle("on", grid);
+    stage.className = grid ? "thumbs" : "";
+    stage.innerHTML = grid
+      ? Array.from(
+          { length: x.pages },
+          (_, j) =>
+            `<button data-page="${j + 1}"><img loading="lazy" src="/issue/${x.id}/${j + 1}" alt="">${j + 1}</button>`,
+        ).join("")
+      : `<div class="spread" style="width:${zoom * 100}%;height:${zoom * 100}%">${[page, ...(end !== page ? [end] : [])].map((p) => `<img alt="Page ${p}" src="/issue/${x.id}/${p}">`).join("")}</div>`;
+    stage.scrollTo(0, 0);
+  }
+  turn = (d) => {
+    page = Math.min(
+      x.pages,
+      Math.max(1, page + (double && page !== 1 ? 2 : 1) * d),
+    );
+    grid = false;
+    draw();
+  };
+  stage.onclick = (e) => {
+    let t = e.target.closest("[data-page]");
+    if (t) {
+      page = +t.dataset.page;
+      grid = false;
+      draw();
+    }
+  };
+  range.oninput = () => {
+    page = +range.value;
+    grid = false;
+    draw();
+  };
+  buttons.forEach(
+    (b, i) =>
+      (b.onclick = () => {
+        if (i < 2) return turn(i ? 1 : -1);
+        if (i === 6)
+          return document.fullscreenElement
+            ? document.exitFullscreen()
+            : $("#reader").requestFullscreen();
+        if (i === 2) double = !double;
+        if (i === 3) grid = !grid;
+        else grid = false;
+        if (i === 4 || i === 5)
+          zoom = Math.max(1, Math.min(4, zoom + (i === 4 ? -0.25 : 0.25)));
+        draw();
+      }),
+  );
+  draw();
+}
+document.onkeydown = (e) => {
+  if (
+    turn &&
+    e.target.type !== "range" &&
+    ["ArrowLeft", "ArrowRight"].includes(e.key)
+  )
+    turn(e.key === "ArrowLeft" ? -1 : 1);
+};
+const email = '<label>Email<input name="email" type="email" required></label>';
+const password = (label, min = 10, name = "password") =>
+  `<label>${label}<input type="password" name="${name}" minlength="${min}" required></label>`;
+function form(action, title, fields, submit) {
+  modal.innerHTML = `<button aria-label="Close" class="close">${I("x")}</button><h2>${title}</h2><form action="${action}">${fields}<output></output><button class="btn">${submit}</button></form>`;
+  $(".close").onclick = () => modal.close();
+  modal.showModal();
+}
+function dashboard() {
+  let admin = user.body === null;
+  main.innerHTML =
+    `<div class="heading"><h2>${admin ? "Admin dashboard" : bodies[user.body]}</h2><button data-action="logout">Sign out</button></div><p>${esc(user.email)} · <button data-action="password">Profile & password</button></p><div class="heading"><h3>${admin ? "Student body accounts" : "Publications"}</h3><button class="btn" data-action="${admin ? "create" : "upload"}">${I("plus")}${admin ? "Create account" : "Upload publication"}</button></div>` +
+    (admin ? accounts : issues.filter((x) => x.body === user.body))
+      .map(
+        (x, i) =>
+          `<div class="entry">${admin ? esc(x.email) + " · " + bodies[x.body] : esc(x.title)}<button data-action="${admin ? "remove" : "toggle"}" data-id="${admin ? i : x.id}">${admin ? "Revoke access" : x.download ? "Disable download" : "Allow download"}</button></div>`,
+      )
+      .join("");
+}
+async function post(action, data) {
+  const res = await fetch(
+    "/" + (action === "login" ? "" : "manage/") + action,
+    { method: "POST", body: data, headers: { "X-Catalog": "1" } },
+  );
+  if (!res.ok)
+    throw Error((await res.json().catch(() => ({}))).error || "Request failed");
+  if (action === "login" || action === "logout")
+    history.replaceState(null, "", action === "login" ? "#dashboard" : "#home");
+  if (action === "password") alert("Password updated.");
+  location.reload();
+}
+document.onsubmit = async (e) => {
+  e.preventDefault();
+  let f = e.target;
+  f.querySelector("button").disabled = true;
+  try {
+    await post(f.getAttribute("action"), new FormData(f));
+  } catch (err) {
+    $("form output").textContent = err.message;
+    f.querySelector("button").disabled = false;
+  }
+};
+document.onclick = (e) => {
+  let b = e.target.closest("button");
+  if (!b) return;
+  let { tab, save: id, action: a, id: key } = b.dataset;
+  if (tab) {
+    filter = +tab;
+    $(".tabs .active").classList.remove("active");
+    b.classList.add("active");
+    directory();
+  }
+  if (id) {
+    saved = saved.includes(+id)
+      ? saved.filter((v) => v !== +id)
+      : [...saved, +id];
+    localStorage.folio = JSON.stringify(saved);
+    if (location.hash === "#saved") route();
+    else b.outerHTML = save(+id);
+  }
+  if (a === "login")
+    form(
+      a,
+      "Publisher login",
+      "<p>For student bodies and administrators. Reading is open to everyone.</p>" +
+        email +
+        password("Password", 1),
+      "Log in",
+    );
+  if (a === "create")
+    form(
+      a,
+      "Create account",
+      '<label>Student body<select name="body">' +
+        bodies.map((s, i) => `<option value="${i}">${s}</option>`).join("") +
+        "</select></label>" +
+        email +
+        password("Initial password (10+ characters)"),
+      "Create account",
+    );
+  if (a === "password")
+    form(
+      a,
+      "Profile",
+      "<p>" +
+        esc(user.email) +
+        "</p>" +
+        password("Current password", 1, "current") +
+        password("New password (10+ characters)"),
+      "Change password",
+    );
+  if (a === "upload")
+    form(
+      a,
+      "Upload publication",
+      '<label>Publication name<input name="title" maxlength="140" required></label><label>Cover (JPG)<input name="cover" type="file" accept="image/jpeg" required></label><label>Magazine or paper (PDF)<input name="pdf" type="file" accept="application/pdf" required></label><small>52 MB combined maximum</small><label><input type="checkbox" name="download"> Allow PDF downloads</label>',
+      "Publish",
+    );
+  if (["logout", "toggle", "remove"].includes(a)) {
+    let data = new FormData();
+    if (a === "remove") {
+      if (!confirm("Revoke this account? Publications will remain available."))
+        return;
+      data.set("email", accounts[key].email);
+    } else data.set("id", key);
+    post(a, data).catch((err) => alert(err.message));
+  }
+};
+function route() {
+  turn = null;
+  modal.close();
+  const [path, id] = location.hash.slice(1).split("/"),
+    x = issues.find((v) => v.id === +id);
+  document.body.classList.toggle("reading", path === "read" && !!x);
+  if (path === "read" && x) return reader(x);
+  back = location.hash || "#home";
+  $("header").innerHTML =
+    `<div class="wrap"><a href="#home" class="logo">${I("book-open")}Folio<span>IIM Amritsar</span></a><nav>${[
+      ["home", "Home"],
+      ["publications", "Publications"],
+      ["saved", I("bookmark") + "Saved"],
+    ]
+      .map(
+        ([k, s]) =>
+          `<a href="#${k}" class="${(path || "home") === k ? "selected" : ""}">${s}</a>`,
+      )
+      .join(
+        "",
+      )}</nav>${user ? `<a class="login" href="#dashboard">${I("user-round")} Dashboard</a>` : `<button class="login" data-action="login">${I("user-round")} Publisher login</button>`}</div>`;
+  if (path === "dashboard" && user) dashboard();
+  else if (path === "body" && bodies[+id])
+    listing(
+      bodies[+id],
+      issues.filter((v) => v.body === +id),
+    );
+  else if (path === "publications") listing("Publications", issues);
+  else if (path === "saved")
+    listing(
+      "Saved",
+      issues.filter((v) => saved.includes(v.id)),
+    );
+  else home();
+  scrollTo(0, 0);
+}
+window.onhashchange = route;
+route();

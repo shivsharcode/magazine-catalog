@@ -1,0 +1,279 @@
+import io, os, re, secrets, sqlite3, threading, time
+from pathlib import Path
+import click
+from flask import Flask, abort, g, request, send_file, render_template
+from werkzeug.security import generate_password_hash, check_password_hash
+from PIL import Image
+import pypdfium2 as pdfium
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 52 * 1024**2
+root = Path(app.root_path)
+store = Path(os.getenv("CATALOG_DATA", app.instance_path))
+store.mkdir(exist_ok=True, parents=True)
+bodies = (root / "bodies.txt").read_text().splitlines()
+lock = threading.Lock()
+
+
+def db():
+    if "db" not in g:
+        g.db = sqlite3.connect(store / "catalog.db", timeout=15)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys=ON")
+    return g.db
+
+
+@app.teardown_appcontext
+def close(error):
+    if "db" in g:
+        g.db.close()
+
+
+with app.app_context():
+    db().executescript("""
+    CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY, hash TEXT, body INTEGER);
+    CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT REFERENCES users ON DELETE CASCADE,expires INTEGER);
+    CREATE TABLE IF NOT EXISTS attempts(email TEXT, at INTEGER);
+    CREATE TABLE IF NOT EXISTS issues(id INTEGER PRIMARY KEY,title TEXT,body INTEGER,pages INTEGER,download INTEGER,cover BLOB,pdf BLOB);
+    INSERT OR IGNORE INTO issues VALUES(1,'Halcyon',0,12,0,NULL,NULL);
+    """)
+
+
+def account(body):
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(password) < 10:
+        abort(400, "Enter a valid email and at least 10 password characters.")
+    try:
+        with db():
+            db().execute(
+                "INSERT INTO users VALUES(?,?,?)",
+                (email, generate_password_hash(password), body),
+            )
+    except sqlite3.IntegrityError:
+        abort(409, "This email already has an account.")
+
+
+@app.cli.command("create-admin")
+@click.argument("email")
+@click.password_option()
+def create_admin(email, password):
+    with app.test_request_context(
+        method="POST", data=dict(email=email, password=password)
+    ):
+        account(None)
+
+
+@app.before_request
+def identify():
+    if request.method == "POST" and request.headers.get("X-Catalog") != "1":
+        abort(403)
+    g.token = request.cookies.get("catalog", "")
+    g.user = (
+        db()
+        .execute(
+            "SELECT users.* FROM users JOIN sessions USING(email) WHERE token=? AND expires>?",
+            (g.token, time.time()),
+        )
+        .fetchone()
+        if g.token
+        else None
+    )
+
+
+@app.after_request
+def headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.errorhandler(400)
+@app.errorhandler(403)
+@app.errorhandler(409)
+@app.errorhandler(413)
+def error(e):
+    return dict(error=e.description), e.code
+
+
+@app.get("/")
+def index():
+    return render_template("index.html")
+
+
+@app.get("/api")
+def catalog():
+    admin = g.user and g.user["body"] is None
+    return dict(
+        bodies=bodies,
+        issues=[
+            dict(x)
+            for x in db().execute(
+                "SELECT id,title,body,pages,download FROM issues ORDER BY id DESC"
+            )
+        ],
+        user=dict(email=g.user["email"], body=g.user["body"]) if g.user else None,
+        accounts=(
+            [
+                dict(x)
+                for x in db().execute(
+                    "SELECT email,body FROM users WHERE body IS NOT NULL"
+                )
+            ]
+            if admin
+            else []
+        ),
+    )
+
+
+@app.post("/login")
+def login():
+    email = request.form.get("email", "").strip().lower()
+    now = time.time()
+    with db():
+        db().execute("DELETE FROM attempts WHERE at<?", (now - 600,))
+        db().execute("DELETE FROM sessions WHERE expires<?", (now,))
+        if (
+            db()
+            .execute("SELECT count(*) FROM attempts WHERE email=?", (email,))
+            .fetchone()[0]
+            >= 8
+        ):
+            abort(403, "Too many attempts. Try again in ten minutes.")
+        db().execute("INSERT INTO attempts VALUES(?,?)", (email, now))
+    user = db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+    if not user or not check_password_hash(
+        user["hash"], request.form.get("password", "")
+    ):
+        abort(403, "Incorrect email or password.")
+    token = secrets.token_urlsafe(32)
+    with db():
+        db().execute("DELETE FROM attempts WHERE email=?", (email,))
+        db().execute("INSERT INTO sessions VALUES(?,?,?)", (token, email, now + 28800))
+    response = app.json.response(ok=True)
+    response.set_cookie(
+        "catalog",
+        token,
+        httponly=True,
+        samesite="Lax",
+        secure=request.is_secure or os.getenv("HTTPS_ONLY") == "1",
+    )
+    return response
+
+
+@app.post("/manage/<action>")
+def manage(action):
+    u = g.user
+    if not u:
+        abort(403, "Please sign in again.")
+    f = request.form
+    body = u["body"]
+    with db():
+        if action == "logout":
+            db().execute("DELETE FROM sessions WHERE token=?", (g.token,))
+        elif action == "password":
+            if (
+                not check_password_hash(u["hash"], f.get("current", ""))
+                or len(f.get("password", "")) < 10
+            ):
+                abort(
+                    400,
+                    "Check your current password and use at least 10 characters for the new one.",
+                )
+            db().execute(
+                "UPDATE users SET hash=? WHERE email=?",
+                (generate_password_hash(f["password"]), u["email"]),
+            )
+            db().execute(
+                "DELETE FROM sessions WHERE email=? AND token!=?", (u["email"], g.token)
+            )
+        elif (
+            action == "create"
+            and body is None
+            and f.get("body", type=int) in range(len(bodies))
+        ):
+            account(int(f["body"]))
+        elif action == "remove" and body is None:
+            db().execute(
+                "DELETE FROM users WHERE email=? AND body IS NOT NULL", (f["email"],)
+            )
+        elif action == "upload" and body is not None:
+            title = f.get("title", "").strip()
+            if not 1 <= len(title) <= 140:
+                abort(400, "Enter a publication name.")
+            try:
+                cover = Image.open(request.files["cover"].stream, formats=["JPEG"])
+                if cover.width * cover.height > 24000000:
+                    raise ValueError()
+                cover.thumbnail((850, 1200))
+                out = io.BytesIO()
+                cover.convert("RGB").save(out, "JPEG", quality=90)
+                pdf = request.files["pdf"].read()
+                with lock, pdfium.PdfDocument(pdf) as doc:
+                    pages = len(doc)
+                    if not 1 <= pages <= 500 or not pdf.startswith(b"%PDF-"):
+                        raise ValueError()
+            except Exception:
+                abort(
+                    400,
+                    "Use a JPG cover up to 24 megapixels and an unlocked PDF of 1–500 pages.",
+                )
+            db().execute(
+                "INSERT INTO issues(title,body,pages,download,cover,pdf) VALUES(?,?,?,?,?,?)",
+                (title, body, pages, int("download" in f), out.getvalue(), pdf),
+            )
+        elif action == "toggle" and body is not None:
+            if (
+                not db()
+                .execute(
+                    "UPDATE issues SET download=1-download WHERE body=? AND id=?",
+                    (body, f["id"]),
+                )
+                .rowcount
+            ):
+                abort(403)
+        else:
+            abort(403)
+    return dict(ok=True)
+
+
+@app.get("/issue/<int:i>/<kind>")
+def media(i, kind):
+    if kind == "cover":
+        item = db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()
+        if not item:
+            abort(404)
+        return send_file(
+            root / "static/cover.jpg" if i == 1 else io.BytesIO(item[0]),
+            mimetype="image/jpeg",
+        )
+    row = db().execute("SELECT pages,download FROM issues WHERE id=?", (i,)).fetchone()
+    if not row:
+        abort(404)
+    if kind == "download":
+        if not row["download"]:
+            abort(403)
+    elif not kind.isdecimal() or len(kind) > 3 or not 1 <= int(kind) <= row["pages"]:
+        abort(404)
+    source = (
+        root / "halcyon.pdf"
+        if i == 1
+        else db().execute("SELECT pdf FROM issues WHERE id=?", (i,)).fetchone()[0]
+    )
+    if kind == "download":
+        return send_file(
+            source if i == 1 else io.BytesIO(source),
+            as_attachment=True,
+            download_name=f"publication-{i}.pdf",
+        )
+    out = io.BytesIO()
+    with lock, pdfium.PdfDocument(source) as doc:
+        page = doc[int(kind) - 1]
+        page.render(scale=2200 / max(page.get_size())).to_pil().save(
+            out, "JPEG", quality=90
+        )
+    out.seek(0)
+    return send_file(out, mimetype="image/jpeg")
