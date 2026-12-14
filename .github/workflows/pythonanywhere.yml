@@ -1,0 +1,37 @@
+name: PythonAnywhere
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency: pythonanywhere
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: .env
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check hosting access
+        env:
+          PA_USER: ${{ secrets.PYTHONANYWHERE_USERNAME || vars.PYTHONANYWHERE_USERNAME }}
+          PA_TOKEN: ${{ secrets.PYTHONANYWHERE_API_TOKEN || vars.PYTHONANYWHERE_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, re, urllib.request
+          user, token = os.environ['PA_USER'], os.environ['PA_TOKEN']
+          if not re.fullmatch('[a-zA-Z0-9_-]+', user):
+              raise SystemExit('Missing or invalid PYTHONANYWHERE_USERNAME')
+          if not token:
+              raise SystemExit('Missing PYTHONANYWHERE_API_TOKEN')
+          print('::add-mask::' + token, flush=True)
+          url = f'https://www.pythonanywhere.com/api/v0/user/{user}/webapps/'
+          with urllib.request.urlopen(urllib.request.Request(url, headers={'Authorization':'Token '+token}),timeout=30) as r:
+              print('Hosting API status',r.status)
+          PY
