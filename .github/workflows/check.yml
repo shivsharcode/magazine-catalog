@@ -1,0 +1,27 @@
+name: Check hosting
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["hosting_check.py", ".github/workflows/check.yml"]
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: .env
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install requests -r requirements.txt
+      - name: Test public endpoints
+        env:
+          PA_USER: ${{ secrets.PYTHONANYWHERE_USERNAME || vars.PYTHONANYWHERE_USERNAME }}
+          PA_TOKEN: ${{ secrets.PYTHONANYWHERE_API_TOKEN }}
+        run: python hosting_check.py
