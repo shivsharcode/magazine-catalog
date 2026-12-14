@@ -26,3 +26,15 @@ Keep instance/ private and persistent. CATALOG_DATA can point at another private
 For a future HTTPS deployment use a fresh database and set HTTPS_ONLY=1. Run a WSGI server such as `.venv/bin/gunicorn --bind 0.0.0.0:8000 app:app` behind a TLS proxy with request limits and rate limiting. Allow up to 52 MiB per upload. Review publication rights, storage quotas and PDF processing isolation before public launch.
 
 The Amritsar illustration was generated for this project. Icons are from Lucide. DM Sans and Source Serif 4 are bundled locally. Licenses are included in static/.
+
+## PythonAnywhere deployment
+
+The main branch uses GitHub Actions and the GitHub environment named `.env`. Configure PYTHONANYWHERE_USERNAME as an environment variable and PYTHONANYWHERE_API_TOKEN as an environment secret. The public repository stores Halcyon encrypted. For local development, provide the original halcyon.pdf in the project root.
+
+After deployment, open a PythonAnywhere Bash console and run
+
+```sh
+python3.12 /var/www/shivshar_pythonanywhere_com_wsgi.py
+```
+
+Enter the desired administrator email and a unique password at the prompts. The database is in ~/.folio-data/catalog.db. Back up that database and ~/.folio-private.pem securely. The file halcyon.key in Git contains only an encrypted content key. Each new release is extracted into its own directory under ~/.folio-data. Monitor storage usage and remove obsolete release directories as needed.

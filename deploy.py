@@ -70,10 +70,10 @@ with tempfile.TemporaryDirectory() as tmp:
     public = subprocess.check_output(
         ["openssl", "pkey", "-in", private, "-pubout", "-outform", "DER"]
     )
-    print("::notice::Public encryption key " + base64.b64encode(public).decode())
     # The first run provisions only the private key. The public key can
     # then be used to seal the issue locally without publishing the PDF.
     if not Path("halcyon.enc").exists():
+        print("::notice::Public encryption key " + base64.b64encode(public).decode())
         print("::notice::Ready to receive encrypted issue")
         raise SystemExit(0)
     password = subprocess.check_output(
@@ -141,6 +141,8 @@ for attempt in range(12):
         if r.ok and len(r.json()["bodies"]) == 26:
             page = requests.get(f"https://{domain}/issue/1/1", timeout=20)
             if page.ok and page.content.startswith(b"\xff\xd8"):
+                assert requests.get(f"https://{domain}/",timeout=15).ok
+                assert requests.get(f"https://{domain}/static/site.js",timeout=15).ok
                 print(f"::notice::Verified live catalog and reader https://{domain}/")
                 break
     except (requests.RequestException, ValueError, KeyError):

@@ -27,3 +27,7 @@ os.environ["CATALOG_DATA"] = str(data)
 os.environ["HTTPS_ONLY"] = "1"
 sys.path[:0] = [str(project), str(project / "vendor")]
 from app import app as application
+
+if __name__ == "__main__":
+    # Run from the owner's PythonAnywhere Bash console only.
+    application.cli.main(args=["create-admin", input("Administrator email: ").strip()])
