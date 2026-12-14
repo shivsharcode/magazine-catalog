@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore: ["hosting_check.py", ".github/workflows/check.yml", "README.md"]
 permissions:
   contents: read
 concurrency: pythonanywhere
