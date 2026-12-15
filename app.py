@@ -35,7 +35,7 @@ def close(error):
         g.db.close()
 
 
-with app.app_context():
+def initialize_catalog():
     db().executescript("""
     CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY, hash TEXT, body INTEGER);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT REFERENCES users ON DELETE CASCADE,expires INTEGER);
@@ -46,8 +46,19 @@ with app.app_context():
         slot INTEGER PRIMARY KEY CHECK(slot=1),
         issue INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE
     );
-    INSERT OR IGNORE INTO issues VALUES(1,'Halcyon',0,12,0,NULL,NULL);
+    -- Keep IDs only, so old links never resolve to a different publication.
+    CREATE TABLE IF NOT EXISTS removed_issues(id INTEGER PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS reserve_removed_id AFTER DELETE ON issues
+    BEGIN
+        INSERT INTO removed_issues(id) VALUES(OLD.id);
+    END;
+    INSERT OR IGNORE INTO issues SELECT 1,'Halcyon',0,12,0,NULL,NULL
+        WHERE NOT EXISTS(SELECT 1 FROM removed_issues WHERE id=1);
     """)
+
+
+with app.app_context():
+    initialize_catalog()
 
 
 def account(body):
@@ -246,7 +257,7 @@ def thumbnail(image):
 def old_thumbnail(i):
     # Publications created before thumbnails were stored, including Halcyon.
     source = (
-        root / "static/cover.jpg"
+        root / "halcyon-cover.jpg"
         if i == 1
         else io.BytesIO(
             db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()[0]
@@ -288,7 +299,10 @@ def publish(body):
     # Keep the original PDF byte-for-byte without making large copies in RAM.
     pdf.seek(0)
     row = db().execute(
-        "INSERT INTO issues(title,body,pages,download,cover,pdf) VALUES(?,?,?,?,?,zeroblob(?))",
+        """INSERT INTO issues(id,title,body,pages,download,cover,pdf)
+           VALUES(1 + MAX(COALESCE((SELECT MAX(id) FROM issues),0),
+                          COALESCE((SELECT MAX(id) FROM removed_issues),0)),
+                  ?,?,?,?,?,zeroblob(?))""",
         (title, body, pages, int("download" in request.form), cover, length),
     )
     with db().blobopen("issues", "pdf", row.lastrowid) as blob:
@@ -319,7 +333,7 @@ def serve_cover(i):
             row[0] if row else old_thumbnail(i), mimetype="image/webp"
         )
     elif i == 1:
-        response = send_file(root / "static/cover.jpg")
+        response = send_file(root / "halcyon-cover.jpg")
     else:
         data = db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()[0]
         response = app.response_class(data, mimetype="image/jpeg")
@@ -377,6 +391,19 @@ def manage(action):
                     )
             else:
                 abort(400, "Select a publication or the latest upload.")
+        elif action == "delete-publication" and body is None:
+            target = f.get("id", "")
+            if not re.fullmatch(r"[1-9][0-9]{0,17}", target):
+                abort(400, "Choose a valid publication.")
+            if (
+                not db()
+                .execute("DELETE FROM issues WHERE id=?", (int(target),))
+                .rowcount
+            ):
+                abort(
+                    409,
+                    "This publication is already unavailable. Refresh the dashboard.",
+                )
         elif action == "remove" and body is None:
             db().execute(
                 "DELETE FROM users WHERE email=? AND body IS NOT NULL", (f["email"],)
@@ -395,6 +422,8 @@ def manage(action):
                 abort(403)
         else:
             abort(403)
+    if action == "delete-publication":
+        clear_issue_cache(int(target))
     return dict(ok=True)
 
 
@@ -430,6 +459,15 @@ rendered = OrderedDict()
 rendered_bytes = 0
 CACHE_LIMIT = 24 * 1024**2
 SIZES = {"thumb": (300, 70), "screen": (1350, 84), "full": (2200, 90)}
+
+
+def clear_issue_cache(issue):
+    global rendered_bytes
+    with lock:
+        for key in list(rendered):
+            if key[0] == issue:
+                rendered_bytes -= len(rendered.pop(key))
+        old_thumbnail.cache_clear()
 
 
 def page_response(i, number, size):

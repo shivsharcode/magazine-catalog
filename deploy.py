@@ -123,7 +123,7 @@ if (
     raise SystemExit("::error::Publication checksum mismatch")
 subprocess.run([sys.executable, "-m", "unittest", "-v"], check=True)
 with zipfile.ZipFile("release.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-    for name in ("app.py", "bodies.txt", "halcyon.pdf"):
+    for name in ("app.py", "bodies.txt", "halcyon.pdf", "halcyon-cover.jpg"):
         archive.write(name)
     # Ship lightweight reader images without putting them in public Git.
     from app import app
@@ -144,61 +144,26 @@ if not existing:
 upload(wsgi, Path("hosting_wsgi.py").read_bytes())
 api("PATCH", site, data={"force_https": "true"})
 api("POST", site + "reload/")
+from hosting_check import verify_catalog
+
+base = f"https://{domain}/"
 for attempt in range(12):
     try:
-        r = requests.get(f"https://{domain}/api", timeout=12)
-        if r.ok and len(r.json()["bodies"]) == 26:
-            page = requests.get(f"https://{domain}/issue/1/1", timeout=20)
-            if (
-                page.ok
-                and page.content.startswith(b"\xff\xd8")
-                and "max-age=86400" in page.headers.get("Cache-Control", "")
-            ):
-                script = requests.get(f"https://{domain}/static/site.js", timeout=15)
-                style = requests.get(f"https://{domain}/static/style.css", timeout=15)
-                if (
-                    script.content != Path("static/site.js").read_bytes()
-                    or style.content != Path("static/style.css").read_bytes()
-                    or "featured_id" not in r.json()
-                ):
-                    time.sleep(5)
-                    continue
-                print("::notice::Live JavaScript and CSS match this release")
-                featured = r.json()["featured_id"]
-                assert featured in {issue["id"] for issue in r.json()["issues"]}
-                print(
-                    f"::notice::Verified homepage selection for publication {featured}"
-                )
-                cover = requests.get(
-                    f"https://{domain}/issue/1/cover?size=thumb", timeout=15
-                )
-                assert cover.ok and cover.content[8:12] == b"WEBP"
-                assert "max-age=604800" in cover.headers.get("Cache-Control", "")
-                generic = requests.get(
-                    f"https://{domain}/static/default-cover.svg", timeout=15
-                )
-                assert generic.ok and b"<svg" in generic.content
-                print(
-                    f"::notice::Verified publication form, default cover and {len(cover.content)} byte WebP thumbnail"
-                )
-                assert requests.get(f"https://{domain}/static/book.js", timeout=15).ok
-                thumb = requests.get(
-                    f"https://{domain}/issue/1/1?size=thumb", timeout=15
-                )
-                assert (
-                    thumb.ok
-                    and thumb.content.startswith(b"\xff\xd8")
-                    and len(thumb.content) < len(page.content)
-                )
-                print(
-                    f"::notice::Reader verified, cover {len(page.content)} bytes, thumbnail {len(thumb.content)} bytes"
-                )
-                assert requests.get(f"https://{domain}/", timeout=15).ok
-                print(f"::notice::Verified live catalog and reader https://{domain}/")
-                break
-    except (requests.RequestException, ValueError, KeyError):
-        pass
-    time.sleep(5)
+        for asset in (
+            "static/site.js",
+            "static/style.css",
+            "static/book.js",
+            "static/default-cover.svg",
+        ):
+            response = requests.get(base + asset, timeout=15)
+            if response.content != Path(asset).read_bytes():
+                raise ValueError("Old assets are still being served")
+        print("::notice::Live JavaScript, CSS and fallback cover match this release")
+        verify_catalog(base)
+        print(f"::notice::Verified live catalog {base}")
+        break
+    except (requests.RequestException, ValueError, KeyError, AssertionError):
+        time.sleep(5)
 else:
     raise SystemExit(
         "::error::Site verification failed. Check PythonAnywhere web error log."

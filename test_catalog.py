@@ -11,6 +11,87 @@ from app import app, root
 
 
 class CatalogTest(unittest.TestCase):
+    def test_admin_deletion(self):
+        from pathlib import Path
+        from app import account, db, initialize_catalog
+
+        with tempfile.TemporaryDirectory() as folder, patch("app.store", Path(folder)):
+            with app.app_context():
+                initialize_catalog()
+            h = {"X-Catalog": "1"}
+
+            def login(email, body):
+                credentials = dict(email=email, password="testing-1234")
+                with app.test_request_context(method="POST", data=credentials):
+                    account(body)
+                c = app.test_client()
+                self.assertEqual(
+                    c.post("/login", data=credentials, headers=h).status_code, 200
+                )
+                return c
+
+            admin = login("admin@example.org", None)
+            publisher = login("club@example.org", 2)
+            public = app.test_client()
+
+            def delete(client, i):
+                return client.post(
+                    "/manage/delete-publication", data={"id": i}, headers=h
+                ).status_code
+
+            def publish():
+                with publisher.post(
+                    "/manage/upload",
+                    data={
+                        "title": "Test issue",
+                        "pdf": (
+                            io.BytesIO((root / "halcyon.pdf").read_bytes()),
+                            "file.pdf",
+                        ),
+                        "cover": (
+                            io.BytesIO((root / "halcyon-cover.jpg").read_bytes()),
+                            "cover.jpg",
+                        ),
+                        "download": "on",
+                    },
+                    headers=h,
+                ) as r:
+                    r.request.input_stream.close()
+                    self.assertEqual(r.status_code, 200)
+                return public.get("/api").json["issues"][0]["id"]
+
+            i = publish()
+            self.assertEqual(delete(public, i), 403)
+            self.assertEqual(delete(publisher, i), 403)
+            self.assertEqual(delete(admin, "abc"), 400)
+            self.assertEqual(
+                admin.post("/manage/feature", data={"issue": i}, headers=h).status_code,
+                200,
+            )
+            self.assertEqual(public.get(f"/issue/{i}/1").status_code, 200)
+            self.assertEqual(delete(admin, i), 200)
+            self.assertEqual(delete(admin, i), 409)
+            self.assertEqual(public.get("/api").json["featured_id"], 1)
+            self.assertFalse(admin.get("/api").json["pinned"])
+            with app.app_context():
+                self.assertIsNone(
+                    db()
+                    .execute("SELECT issue FROM thumbnails WHERE issue=?", (i,))
+                    .fetchone()
+                )
+            self.assertEqual(delete(admin, 1), 200)
+            with app.app_context():
+                initialize_catalog()
+            catalog = public.get("/api").json
+            self.assertIsNone(catalog["featured_id"])
+            self.assertEqual(catalog["issues"], [])
+            self.assertGreater(publish(), i)
+            for removed in (1, i):
+                for route in ("1", "cover", "cover?size=thumb", "download"):
+                    self.assertEqual(
+                        public.get(f"/issue/{removed}/{route}").status_code, 404
+                    )
+
     def test_public(self):
         c = app.test_client()
         self.assertEqual(len(c.get("/api").json["bodies"]), 26)
@@ -181,7 +262,7 @@ class CatalogTest(unittest.TestCase):
             title="Test",
             body="0",
             pdf=(io.BytesIO(pdf), "test.pdf"),
-            cover=(io.BytesIO((root / "static/cover.jpg").read_bytes()), "test.jpg"),
+            cover=(io.BytesIO((root / "halcyon-cover.jpg").read_bytes()), "test.jpg"),
         )
         issue = c.get("/api").json["issues"][0]
         self.assertEqual(issue["body"], 1)

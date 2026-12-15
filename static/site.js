@@ -271,16 +271,79 @@ function featureSettings() {
     <small>Choose a publication to keep it on the homepage until you change it.</small>
   </section>`;
 }
+function publicationManager() {
+  return `<section class="publication-manager">
+    <div class="heading"><h3>Publications (${issues.length})</h3>
+      ${issues.length ? search("Find a title or student body") : ""}
+    </div>
+    <div class="publication-list"></div>
+  </section>`;
+}
+
+function showPublications() {
+  const query =
+    $(".publication-manager input")?.value.trim().toLowerCase() || "";
+  $(".publication-list").innerHTML =
+    issues
+      .filter((x) =>
+        [x.title, bodies[x.body], x.id === 1 ? "June 2023" : ""]
+          .join(" ")
+          .toLowerCase()
+          .includes(query),
+      )
+      .map(
+        (x) => `<div class="entry">
+    <img loading="lazy" src="/issue/${x.id}/cover?size=thumb" alt="">
+    <div><a href="#read/${x.id}">${esc(x.title)}${x.id === 1 ? " · June 2023" : ""}</a>
+      <small>${bodies[x.body]} · #${x.id}${x.id === featured?.id ? " · Featured" : ""}</small>
+    </div>
+    <button data-action="delete-publication" data-id="${x.id}" aria-label="Delete ${esc(x.title)}">Delete</button>
+  </div>`,
+      )
+      .join("") ||
+    `<p>${issues.length ? "No matching publications." : "No publications yet."}</p>`;
+}
+
+function confirmDeletion(issue) {
+  const change =
+    issue.id !== featured?.id
+      ? ""
+      : issues.length === 1
+        ? "The homepage will have no featured publication."
+        : "The homepage will feature the latest remaining upload.";
+  form(
+    "delete-publication",
+    "Delete publication?",
+    `<input type="hidden" name="id" value="${issue.id}">
+    <p class="delete-title"><strong>${esc(issue.title)}${issue.id === 1 ? " · June 2023" : ""}</strong>
+    <small>${bodies[issue.body]} · #${issue.id}</small></p>
+    <p>This permanently removes the publication from Folio for everyone. ${change}</p>
+    <p>This action cannot be undone.</p>`,
+    "Delete publication",
+  );
+  const cancel = document.createElement("button");
+  cancel.className = "cancel-delete";
+  cancel.textContent = "Cancel";
+  cancel.onclick = () => modal.close();
+  modal.append(cancel);
+  cancel.focus();
+}
+
 function dashboard() {
   let admin = user.body === null;
   main.innerHTML =
-    `<div class="heading"><h2>${admin ? "Admin dashboard" : bodies[user.body]}</h2><button data-action="logout">Sign out</button></div><p>${esc(user.email)} · <button data-action="password">Profile & password</button></p>${admin && featured ? featureSettings() : ""}<div class="heading"><h3>${admin ? "Student body accounts" : "Publications"}</h3><button class="btn" data-action="${admin ? "create" : "upload"}">${I("plus")}${admin ? "Create account" : "Upload publication"}</button></div>` +
+    `<div class="heading"><h2>${admin ? "Admin dashboard" : bodies[user.body]}</h2><button data-action="logout">Sign out</button></div><p>${esc(user.email)} · <button data-action="password">Profile & password</button></p>${admin && featured ? featureSettings() : ""}${admin ? publicationManager() : ""}<div class="heading"><h3>${admin ? "Student body accounts" : "Publications"}</h3><button class="btn" data-action="${admin ? "create" : "upload"}">${I("plus")}${admin ? "Create account" : "Upload publication"}</button></div>` +
     (admin ? accounts : issues.filter((x) => x.body === user.body))
       .map(
         (x, i) =>
           `<div class="entry">${admin ? esc(x.email) + " · " + bodies[x.body] : esc(x.title)}<button data-action="${admin ? "remove" : "toggle"}" data-id="${admin ? i : x.id}">${admin ? "Revoke access" : x.download ? "Disable download" : "Allow download"}</button></div>`,
       )
       .join("");
+  if (admin) {
+    const input = $(".publication-manager input");
+    if (input) input.oninput = showPublications;
+    showPublications();
+  }
 }
 async function post(action, data) {
   const res = await fetch(
@@ -354,6 +417,10 @@ document.onclick = (e) => {
         password("New password (10+ characters)"),
       "Change password",
     );
+  if (a === "delete-publication" && user?.body === null) {
+    const issue = issues.find((x) => x.id === Number(key));
+    if (issue) confirmDeletion(issue);
+  }
   if (a === "upload") uploadForm();
   if (["logout", "toggle", "remove"].includes(a)) {
     let data = new FormData();
@@ -392,7 +459,9 @@ function route() {
       .join(
         "",
       )}</nav>${user ? `<a class="login" href="#dashboard">${I("user-round")} Dashboard</a>` : `<button class="login" data-action="login">${I("user-round")} Publisher login</button>`}</div>`;
-  if (path === "dashboard" && user) dashboard();
+  if (path === "read") {
+    main.innerHTML = `<h2>Publication unavailable</h2><p>This publication may have been removed.</p><a class="btn" href="#home">Browse publications</a>`;
+  } else if (path === "dashboard" && user) dashboard();
   else if (path === "body" && bodies[+id])
     listing(
       bodies[+id],
