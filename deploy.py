@@ -155,9 +155,15 @@ for attempt in range(12):
                 and "max-age=86400" in page.headers.get("Cache-Control", "")
             ):
                 script = requests.get(f"https://{domain}/static/site.js", timeout=15)
-                if "featured_id" not in script.text or "featured_id" not in r.json():
+                style = requests.get(f"https://{domain}/static/style.css", timeout=15)
+                if (
+                    script.content != Path("static/site.js").read_bytes()
+                    or style.content != Path("static/style.css").read_bytes()
+                    or "featured_id" not in r.json()
+                ):
                     time.sleep(5)
                     continue
+                print("::notice::Live JavaScript and CSS match this release")
                 featured = r.json()["featured_id"]
                 assert featured in {issue["id"] for issue in r.json()["issues"]}
                 print(

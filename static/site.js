@@ -53,15 +53,14 @@ function featureBanner(issue) {
     <a class="book" href="#read/${id}"><img alt="${esc(title)} cover" src="/issue/${id}/cover?size=thumb"></a>
   </section>`;
 }
-function home() {
-  main.innerHTML = `${featureBanner(featured)}
-<div class="heading"><h2>Student bodies</h2>${search("Search student bodies")}</div>
+function studentBodies() {
+  main.innerHTML = `<div class="heading"><h2>Student bodies</h2>${search("Search student bodies")}</div>
 <div class="tabs">${["All", "Committees", "Clubs", "Cells"].map((s, i) => `<button data-tab="${i}" class="${filter === i ? "active" : ""}">${s} <span>${[26, 10, 12, 4][i]}</span></button>`).join("")}</div><div class="cards"></div>`;
   $(".search input").oninput = directory;
   directory();
 }
-function listing(title, list) {
-  main.innerHTML = `<a class="back" href="#home">${I("arrow-left")} Student bodies</a><div class="heading"><h2>${title}</h2>${search("Search publications")}</div><div class="issues"></div>`;
+function listing(title, list, intro = "") {
+  main.innerHTML = `${intro}<div class="heading"><h2>${title}</h2>${search("Search publications")}</div><div class="issues"></div>`;
   function draw() {
     const q = $(".search input").value.toLowerCase();
     $(".issues").innerHTML =
@@ -374,15 +373,21 @@ function route() {
   document.body.classList.toggle("reading", path === "read" && !!x);
   if (path === "read" && x) return reader(x);
   back = location.hash || "#home";
+  const section =
+    path === "body"
+      ? "student-bodies"
+      : path === "publications" || !path
+        ? "home"
+        : path;
   $("header").innerHTML =
     `<div class="wrap"><a href="#home" class="logo">${I("book-open")}Folio<span>IIM Amritsar</span></a><nav>${[
       ["home", "Home"],
-      ["publications", "Publications"],
+      ["student-bodies", "Student bodies"],
       ["saved", I("bookmark") + "Saved"],
     ]
       .map(
         ([k, s]) =>
-          `<a href="#${k}" class="${(path || "home") === k ? "selected" : ""}">${s}</a>`,
+          `<a href="#${k}" class="${section === k ? "selected" : ""}">${s}</a>`,
       )
       .join(
         "",
@@ -392,14 +397,15 @@ function route() {
     listing(
       bodies[+id],
       issues.filter((v) => v.body === +id),
+      `<a class="back" href="#student-bodies">${I("arrow-left")} Student bodies</a>`,
     );
-  else if (path === "publications") listing("Publications", issues);
+  else if (path === "student-bodies") studentBodies();
   else if (path === "saved")
     listing(
       "Saved",
       issues.filter((v) => saved.includes(v.id)),
     );
-  else home();
+  else listing("Publications", issues, featureBanner(featured));
   scrollTo(0, 0);
 }
 window.onhashchange = route;
