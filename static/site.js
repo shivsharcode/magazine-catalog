@@ -14,7 +14,10 @@ const esc = (s) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-let { bodies, issues, user, accounts } = await (await fetch("/api")).json();
+const { bodies, issues, user, accounts, featured_id, pinned } = await (
+  await fetch("/api")
+).json();
+const featured = issues.find((issue) => issue.id === featured_id) ?? issues[0];
 let saved = JSON.parse(localStorage.folio || "[]"),
   filter = 0,
   turn,
@@ -38,8 +41,20 @@ function directory() {
       })
       .join("") || "<p>No matching student bodies.</p>";
 }
+function featureBanner(issue) {
+  if (!issue) return "";
+  const { id, title, body, pages } = issue;
+  return `<section class="hero">
+    <div class="label">Featured publication</div>
+    <h1 class="${title.length > 12 ? "long-title" : ""}" title="${esc(title)}">${esc(title)}</h1>
+    <a class="by" href="#body/${body}">${bodies[body]}</a>
+    <p>${id === 1 ? "June 2023 <b>·</b> Volume 5, Edition 2 <b>·</b> " : ""}${pages} ${pages === 1 ? "page" : "pages"}</p>
+    <div class="row"><a class="btn" href="#read/${id}">${I("book-open")} Read issue</a>${save(id)}</div>
+    <a class="book" href="#read/${id}"><img alt="${esc(title)} cover" src="/issue/${id}/cover?size=thumb"></a>
+  </section>`;
+}
 function home() {
-  main.innerHTML = `<section class="hero"><div class="label">Featured publication</div><h1>Halcyon</h1><a class="by" href="#body/0">Alumni Committee</a><p>June 2023 <b>·</b> Volume 5, Edition 2 <b>·</b> 12 pages</p><div class="row"><a class="btn" href="#read/1">${I("book-open")} Read issue</a>${save(1)}</div><a class="book" href="#read/1"><img alt="Halcyon cover" src="/static/cover.jpg"></a></section>
+  main.innerHTML = `${featureBanner(featured)}
 <div class="heading"><h2>Student bodies</h2>${search("Search student bodies")}</div>
 <div class="tabs">${["All", "Committees", "Clubs", "Cells"].map((s, i) => `<button data-tab="${i}" class="${filter === i ? "active" : ""}">${s} <span>${[26, 10, 12, 4][i]}</span></button>`).join("")}</div><div class="cards"></div>`;
   $(".search input").oninput = directory;
@@ -242,10 +257,25 @@ function uploadForm() {
   };
 }
 
+function featureSettings() {
+  return `<section class="feature-settings">
+    <h3>Featured publication</h3>
+    <p>${pinned ? "Pinned" : "Latest upload"} on the homepage · <a href="#read/${featured.id}">${esc(featured.title)}</a> · ${bodies[featured.body]}</p>
+    <form action="feature">
+      <select aria-label="Featured publication" name="issue">
+        <option value="latest">Automatic — latest upload</option>
+        ${issues.map((x) => `<option value="${x.id}" ${pinned && x.id === featured.id ? "selected" : ""}>${esc(x.title)}${x.id === 1 ? " · June 2023" : ""} · ${bodies[x.body]} (#${x.id})</option>`).join("")}
+      </select>
+      <button class="btn">Save selection</button>
+      <output></output>
+    </form>
+    <small>Choose a publication to keep it on the homepage until you change it.</small>
+  </section>`;
+}
 function dashboard() {
   let admin = user.body === null;
   main.innerHTML =
-    `<div class="heading"><h2>${admin ? "Admin dashboard" : bodies[user.body]}</h2><button data-action="logout">Sign out</button></div><p>${esc(user.email)} · <button data-action="password">Profile & password</button></p><div class="heading"><h3>${admin ? "Student body accounts" : "Publications"}</h3><button class="btn" data-action="${admin ? "create" : "upload"}">${I("plus")}${admin ? "Create account" : "Upload publication"}</button></div>` +
+    `<div class="heading"><h2>${admin ? "Admin dashboard" : bodies[user.body]}</h2><button data-action="logout">Sign out</button></div><p>${esc(user.email)} · <button data-action="password">Profile & password</button></p>${admin && featured ? featureSettings() : ""}<div class="heading"><h3>${admin ? "Student body accounts" : "Publications"}</h3><button class="btn" data-action="${admin ? "create" : "upload"}">${I("plus")}${admin ? "Create account" : "Upload publication"}</button></div>` +
     (admin ? accounts : issues.filter((x) => x.body === user.body))
       .map(
         (x, i) =>
@@ -272,7 +302,7 @@ document.onsubmit = async (e) => {
   try {
     await post(f.getAttribute("action"), new FormData(f));
   } catch (err) {
-    $("form output").textContent = err.message;
+    f.querySelector("output").textContent = err.message;
     f.querySelector("button").disabled = false;
   }
 };

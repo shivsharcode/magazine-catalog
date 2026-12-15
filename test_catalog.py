@@ -20,6 +20,63 @@ class CatalogTest(unittest.TestCase):
             self.assertTrue(c.get(f"/issue/1/{i}").data.startswith(b"\xff\xd8"))
         self.assertEqual(c.get("/issue/1/13").status_code, 404)
 
+    def test_feature_selection(self):
+        from app import account
+
+        headers = {"X-Catalog": "1"}
+
+        def login(email, body):
+            credentials = dict(email=email, password="test-password")
+            with app.test_request_context(method="POST", data=credentials):
+                account(body)
+            client = app.test_client()
+            self.assertEqual(
+                client.post("/login", data=credentials, headers=headers).status_code,
+                200,
+            )
+            return client
+
+        def choose(client, selection):
+            return client.post(
+                "/manage/feature", data={"issue": selection}, headers=headers
+            ).status_code
+
+        def publish():
+            with (root / "halcyon.pdf").open("rb") as source:
+                result = publisher.post(
+                    "/manage/upload",
+                    data={"title": "New issue", "pdf": source},
+                    headers=headers,
+                )
+            result.request.input_stream.close()
+            self.assertEqual(result.status_code, 200)
+            return catalog()["issues"][0]["id"]
+
+        visitor = app.test_client()
+
+        def catalog():
+            return visitor.get("/api").json
+
+        admin = login("editor@example.org", None)
+        publisher = login("society@example.org", 2)
+        latest = publish()
+        self.assertEqual(catalog()["featured_id"], latest)
+        self.assertEqual(choose(visitor, 1), 403)
+        self.assertEqual(choose(publisher, 1), 403)
+        self.assertEqual(choose(admin, 1), 200)
+        self.assertTrue(admin.get("/api").json["pinned"])
+        newer = publish()
+        self.assertNotEqual(latest, newer)
+        self.assertEqual(catalog()["featured_id"], 1)
+        self.assertEqual(choose(admin, latest), 200)
+        self.assertEqual(choose(admin, 999999), 400)
+        self.assertEqual(choose(admin, "invalid"), 400)
+        self.assertEqual(choose(publisher, "latest"), 403)
+        self.assertEqual(catalog()["featured_id"], latest)
+        self.assertEqual(choose(admin, "latest"), 200)
+        self.assertFalse(admin.get("/api").json["pinned"])
+        self.assertEqual(catalog()["featured_id"], newer)
+
     def test_reader_images(self):
         client = app.test_client()
         for size, edge in (("thumb", 300), ("screen", 1350), ("full", 2200)):
@@ -58,7 +115,10 @@ class CatalogTest(unittest.TestCase):
             )
             if cover is not None:
                 fields["cover"] = (io.BytesIO(cover), "cover.png")
-            return c.post("/manage/upload", data=fields, headers=headers)
+            with c.post("/manage/upload", data=fields, headers=headers) as response:
+                response.request.input_stream.close()
+                response.get_data()
+                return response
 
         for result, message in [
             (upload(cover=b"wrong"), "cover"),
@@ -103,7 +163,9 @@ class CatalogTest(unittest.TestCase):
 
         def post(route, status=200, **data):
             r = c.post("/" + route, data=data, headers={"X-Catalog": "1"})
-            self.assertEqual(r.status_code, status, r.data)
+            with r:
+                r.request.input_stream.close()
+                self.assertEqual(r.status_code, status, r.data)
 
         post("manage/create", 403, **publisher)
         post("login", **admin)

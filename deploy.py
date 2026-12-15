@@ -155,9 +155,14 @@ for attempt in range(12):
                 and "max-age=86400" in page.headers.get("Cache-Control", "")
             ):
                 script = requests.get(f"https://{domain}/static/site.js", timeout=15)
-                if "image/png" not in script.text:
+                if "featured_id" not in script.text or "featured_id" not in r.json():
                     time.sleep(5)
                     continue
+                featured = r.json()["featured_id"]
+                assert featured in {issue["id"] for issue in r.json()["issues"]}
+                print(
+                    f"::notice::Verified homepage selection for publication {featured}"
+                )
                 cover = requests.get(
                     f"https://{domain}/issue/1/cover?size=thumb", timeout=15
                 )

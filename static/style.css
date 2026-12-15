@@ -252,7 +252,11 @@ b {
 .book {
   position: absolute;
   height: 80%;
-  top: 9%;
+  top: 50%;
+  translate: 0 -50%;
+  aspect-ratio: 440/620;
+  max-height: 295px;
+  background: #fff;
   left: 54%;
   transform: perspective(900px) rotateY(-14deg) rotateZ(8deg);
   box-shadow:
@@ -266,6 +270,8 @@ b {
   transform: rotate(3deg);
 }
 .book img {
+  width: 100%;
+  object-fit: contain;
   height: 100%;
   display: block;
 }
@@ -640,13 +646,7 @@ button:disabled {
     width: 32%;
     left: auto;
     right: 7%;
-    top: 50%;
-    translate: 0 -50%;
     max-width: 145px;
-  }
-  .book img {
-    width: 100%;
-    height: auto;
   }
   .btn,
   .save {
@@ -780,4 +780,73 @@ form label span {
 }
 .cover-note[hidden] {
   display: none;
+}
+.hero h1,
+.hero .by {
+  max-width: 49%;
+  overflow-wrap: anywhere;
+}
+.hero .by {
+  display: block;
+  width: fit-content;
+}
+.hero h1.long-title {
+  font-size: clamp(30px, 3.5vw, 50px);
+  letter-spacing: -1.5px;
+  line-height: 1.12;
+}
+.hero h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  padding-bottom: 0.1em;
+}
+.feature-settings {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 22px;
+  margin-top: 24px;
+  overflow-wrap: anywhere;
+}
+.feature-settings h3 {
+  margin: 0;
+}
+.feature-settings a {
+  color: var(--red);
+  text-decoration: underline;
+}
+.feature-settings form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.feature-settings select {
+  flex: 1 1 230px;
+  margin: 0;
+  min-width: 0;
+}
+.feature-settings button {
+  width: auto;
+}
+.feature-settings output {
+  width: 100%;
+  margin: 0;
+}
+.feature-settings output:empty {
+  display: none;
+}
+.feature-settings small {
+  margin-top: 12px;
+}
+@media (max-width: 760px) {
+  .hero h1,
+  .hero .by {
+    max-width: 55%;
+  }
+  .hero h1.long-title {
+    font-size: clamp(23px, 5vw, 33px);
+    letter-spacing: -0.6px;
+  }
 }

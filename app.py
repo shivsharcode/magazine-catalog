@@ -42,6 +42,10 @@ with app.app_context():
     CREATE TABLE IF NOT EXISTS attempts(email TEXT, at INTEGER);
     CREATE TABLE IF NOT EXISTS issues(id INTEGER PRIMARY KEY,title TEXT,body INTEGER,pages INTEGER,download INTEGER,cover BLOB,pdf BLOB);
     CREATE TABLE IF NOT EXISTS thumbnails(issue INTEGER PRIMARY KEY REFERENCES issues ON DELETE CASCADE, image BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS homepage(
+        slot INTEGER PRIMARY KEY CHECK(slot=1),
+        issue INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE
+    );
     INSERT OR IGNORE INTO issues VALUES(1,'Halcyon',0,12,0,NULL,NULL);
     """)
 
@@ -133,14 +137,21 @@ def index():
 @app.get("/api")
 def catalog():
     admin = g.user and g.user["body"] is None
+    issues = [
+        dict(row)
+        for row in db().execute(
+            "SELECT id,title,body,pages,download FROM issues ORDER BY id DESC"
+        )
+    ]
+    selection = db().execute("SELECT issue FROM homepage WHERE slot=1").fetchone()
+    pinned = selection and any(item["id"] == selection["issue"] for item in issues)
     return dict(
         bodies=bodies,
-        issues=[
-            dict(x)
-            for x in db().execute(
-                "SELECT id,title,body,pages,download FROM issues ORDER BY id DESC"
-            )
-        ],
+        issues=issues,
+        featured_id=(
+            selection["issue"] if pinned else (issues[0]["id"] if issues else None)
+        ),
+        pinned=bool(admin and pinned),
         user=dict(email=g.user["email"], body=g.user["body"]) if g.user else None,
         accounts=(
             [
@@ -348,6 +359,24 @@ def manage(action):
             and f.get("body", type=int) in range(len(bodies))
         ):
             account(int(f["body"]))
+        elif action == "feature" and body is None:
+            choice = f.get("issue")
+            if choice == "latest":
+                db().execute("DELETE FROM homepage WHERE slot=1")
+            elif choice and re.fullmatch(r"[1-9][0-9]{0,17}", choice):
+                if (
+                    not db()
+                    .execute(
+                        "INSERT OR REPLACE INTO homepage(slot,issue) SELECT 1,id FROM issues WHERE id=?",
+                        (int(choice),),
+                    )
+                    .rowcount
+                ):
+                    abort(
+                        400, "That publication is unavailable. Refresh and try again."
+                    )
+            else:
+                abort(400, "Select a publication or the latest upload.")
         elif action == "remove" and body is None:
             db().execute(
                 "DELETE FROM users WHERE email=? AND body IS NOT NULL", (f["email"],)
