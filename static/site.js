@@ -2,8 +2,21 @@ import { createBook } from "./book.js";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   modal = $("dialog");
-const icons = await (await fetch("/static/icons.json")).json(),
-  I = (k) => icons[k];
+// Begin fetching the right banner while the home catalog loads.
+if (["", "#home", "#publications"].includes(location.hash)) {
+  const preload = document.createElement("link");
+  preload.rel = "preload";
+  preload.as = "image";
+  preload.href = matchMedia("(max-width: 760px)").matches
+    ? "/static/amritsar-900.webp"
+    : "/static/amritsar-1560.webp";
+  document.head.append(preload);
+}
+const [icons, catalog] = await Promise.all([
+  fetch("/static/icons.json").then((r) => r.json()),
+  fetch("/api").then((r) => r.json()),
+]);
+const I = (k) => icons[k];
 const art =
   "graduation-cap drama utensils handshake megaphone shopping-bag briefcase-business users trophy monitor chart-column trending-up contact shield target settings camera notebook-pen network heart-handshake lightbulb mic leaf telescope smile code".split(
     " ",
@@ -14,9 +27,7 @@ const esc = (s) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-const { bodies, issues, user, accounts, featured_id, pinned } = await (
-  await fetch("/api")
-).json();
+const { bodies, issues, user, accounts, featured_id, pinned } = catalog;
 const featured = issues.find((issue) => issue.id === featured_id) ?? issues[0];
 let saved = JSON.parse(localStorage.folio || "[]"),
   filter = 0,

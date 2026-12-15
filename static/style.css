@@ -201,13 +201,14 @@ main p button {
   box-shadow: inset 0 0 0 1px #6742200c;
 }
 .hero:before {
+  --banner: url(amritsar-1560.webp);
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   background:
     linear-gradient(90deg, #fbf1e1 0%, #fbf1e1eb 29%, #fbefdc33 65%),
-    url(amritsar.png) center right/100% 100%;
+    var(--banner) center right/100% 100%;
   opacity: 0.85;
 }
 .label {
@@ -612,6 +613,7 @@ button:disabled {
     padding: 28px 5%;
   }
   .hero:before {
+    --banner: url(amritsar-900.webp);
     background-size:
       100% 100%,
       auto 100%;

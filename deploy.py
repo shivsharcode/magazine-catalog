@@ -154,11 +154,16 @@ for attempt in range(12):
             "static/style.css",
             "static/book.js",
             "static/default-cover.svg",
+            "static/amritsar-900.webp",
+            "static/amritsar-1560.webp",
         ):
             response = requests.get(base + asset, timeout=15)
             if response.content != Path(asset).read_bytes():
                 raise ValueError("Old assets are still being served")
-        print("::notice::Live JavaScript, CSS and fallback cover match this release")
+            if asset.endswith(".webp"):
+                assert "max-age=2592000" in response.headers.get("Cache-Control", "")
+                print(f"::notice::Verified {asset} cache and {len(response.content)} bytes")
+        print("::notice::Live assets match this release")
         verify_catalog(base)
         print(f"::notice::Verified live catalog {base}")
         break

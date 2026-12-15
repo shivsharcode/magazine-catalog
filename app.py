@@ -109,7 +109,13 @@ def headers(response):
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     )
-    if request.endpoint != "media" or not response.cache_control.private:
+    if (
+        request.endpoint == "static"
+        and request.view_args["filename"] in {"amritsar-900.webp", "amritsar-1560.webp"}
+        and response.status_code in (200, 304)
+    ):
+        response.headers["Cache-Control"] = "public, max-age=2592000"
+    elif request.endpoint != "media" or not response.cache_control.private:
         response.headers["Cache-Control"] = "no-store"
     return response
 
