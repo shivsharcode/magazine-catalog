@@ -706,3 +706,54 @@ button:disabled {
     flex-basis: 70%;
   }
 }
+
+#stage {
+  position: relative;
+}
+#stage[aria-busy="true"]::after,
+.reader-error {
+  position: fixed;
+  left: 50%;
+  bottom: 18%;
+  transform: translateX(-50%);
+  padding: 8px 15px;
+  border-radius: 8px;
+  color: white;
+  background: #242424e6;
+  z-index: 4;
+}
+#stage[aria-busy="true"]::after {
+  content: "Loading…";
+  animation: show-loading 0.2s 0.25s both;
+  pointer-events: none;
+}
+@keyframes show-loading {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.page-turn {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  perspective: 2400px;
+}
+.leaf {
+  position: absolute;
+  transform-style: preserve-3d;
+}
+.leaf img {
+  backface-visibility: hidden;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-shadow: 0 6px 25px #0005;
+}
+.leaf img + img {
+  transform: rotateY(180deg);
+}

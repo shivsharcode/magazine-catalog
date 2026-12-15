@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import io, os, re, secrets, sqlite3, threading, time
 from pathlib import Path
 import click
@@ -87,7 +88,8 @@ def headers(response):
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     )
-    response.headers["Cache-Control"] = "no-store"
+    if request.endpoint != "media" or not response.cache_control.private:
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -258,22 +260,66 @@ def media(i, kind):
             abort(403)
     elif not kind.isdecimal() or len(kind) > 3 or not 1 <= int(kind) <= row["pages"]:
         abort(404)
+    else:
+        return page_response(i, int(kind), request.args.get("size", "screen"))
     source = (
         root / "halcyon.pdf"
         if i == 1
-        else db().execute("SELECT pdf FROM issues WHERE id=?", (i,)).fetchone()[0]
+        else io.BytesIO(
+            db().execute("SELECT pdf FROM issues WHERE id=?", (i,)).fetchone()[0]
+        )
     )
-    if kind == "download":
-        return send_file(
-            source if i == 1 else io.BytesIO(source),
-            as_attachment=True,
-            download_name=f"publication-{i}.pdf",
-        )
-    out = io.BytesIO()
-    with lock, pdfium.PdfDocument(source) as doc:
-        page = doc[int(kind) - 1]
-        page.render(scale=2200 / max(page.get_size())).to_pil().save(
-            out, "JPEG", quality=90
-        )
-    out.seek(0)
-    return send_file(out, mimetype="image/jpeg")
+    return send_file(source, as_attachment=True, download_name=f"publication-{i}.pdf")
+
+
+# Issue IDs are never reused and their PDFs are immutable. Keep page images
+# separate from the original PDF so revoking downloads always takes effect.
+
+
+rendered = OrderedDict()
+rendered_bytes = 0
+CACHE_LIMIT = 24 * 1024**2
+SIZES = {"thumb": (300, 70), "screen": (1350, 84), "full": (2200, 90)}
+
+
+def page_response(i, number, size):
+    global rendered_bytes
+    if size not in SIZES:
+        abort(404)
+    if i == 1 and size != "full":
+        # Prepared once during deployment, even for cold server starts.
+        prepared = root / "reader-pages" / f"{number}-{size}.jpg"
+        if prepared.is_file():
+            return cached_page(prepared.read_bytes())
+    key = i, number, size
+    with lock:
+        data = rendered.get(key)
+        if data is None:
+            source = (
+                root / "halcyon.pdf"
+                if i == 1
+                else db()
+                .execute("SELECT pdf FROM issues WHERE id=?", (i,))
+                .fetchone()[0]
+            )
+            limit, quality = SIZES[size]
+            with pdfium.PdfDocument(source) as doc:
+                page = doc[number - 1]
+                bitmap = page.render(scale=limit / max(page.get_size()))
+                out = io.BytesIO()
+                bitmap.to_pil().save(out, "JPEG", quality=quality)
+                data = out.getvalue()
+            rendered[key] = data
+            rendered_bytes += len(data)
+            while rendered_bytes > CACHE_LIMIT:
+                _, evicted = rendered.popitem(last=False)
+                rendered_bytes -= len(evicted)
+        else:
+            rendered.move_to_end(key)
+    return cached_page(data)
+
+
+def cached_page(data):
+    response = app.response_class(data, mimetype="image/jpeg")
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return response

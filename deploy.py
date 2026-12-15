@@ -125,6 +125,15 @@ subprocess.run([sys.executable, "-m", "unittest", "-v"], check=True)
 with zipfile.ZipFile("release.zip", "w", zipfile.ZIP_DEFLATED) as archive:
     for name in ("app.py", "bodies.txt", "halcyon.pdf"):
         archive.write(name)
+    # Ship lightweight reader images without putting them in public Git.
+    from app import app
+
+    with app.test_client() as client:
+        for number in range(1, 13):
+            for size in ("thumb", "screen"):
+                page = client.get(f"/issue/1/{number}?size={size}")
+                assert page.status_code == 200 and page.mimetype == "image/jpeg"
+                archive.writestr(f"reader-pages/{number}-{size}.jpg", page.data)
     for directory in ("vendor", "static", "templates"):
         for path in Path(directory).rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts:
@@ -140,9 +149,25 @@ for attempt in range(12):
         r = requests.get(f"https://{domain}/api", timeout=12)
         if r.ok and len(r.json()["bodies"]) == 26:
             page = requests.get(f"https://{domain}/issue/1/1", timeout=20)
-            if page.ok and page.content.startswith(b"\xff\xd8"):
-                assert requests.get(f"https://{domain}/",timeout=15).ok
-                assert requests.get(f"https://{domain}/static/site.js",timeout=15).ok
+            if (
+                page.ok
+                and page.content.startswith(b"\xff\xd8")
+                and "max-age=86400" in page.headers.get("Cache-Control", "")
+            ):
+                assert requests.get(f"https://{domain}/static/book.js", timeout=15).ok
+                thumb = requests.get(
+                    f"https://{domain}/issue/1/1?size=thumb", timeout=15
+                )
+                assert (
+                    thumb.ok
+                    and thumb.content.startswith(b"\xff\xd8")
+                    and len(thumb.content) < len(page.content)
+                )
+                print(
+                    f"::notice::Reader verified, cover {len(page.content)} bytes, thumbnail {len(thumb.content)} bytes"
+                )
+                assert requests.get(f"https://{domain}/", timeout=15).ok
+                assert requests.get(f"https://{domain}/static/site.js", timeout=15).ok
                 print(f"::notice::Verified live catalog and reader https://{domain}/")
                 break
     except (requests.RequestException, ValueError, KeyError):

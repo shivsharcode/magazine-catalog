@@ -2,6 +2,8 @@ import io
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
+from PIL import Image
 
 storage = tempfile.TemporaryDirectory()
 os.environ["CATALOG_DATA"] = storage.name
@@ -17,6 +19,24 @@ class CatalogTest(unittest.TestCase):
         for i in range(1, 13):
             self.assertTrue(c.get(f"/issue/1/{i}").data.startswith(b"\xff\xd8"))
         self.assertEqual(c.get("/issue/1/13").status_code, 404)
+
+    def test_reader_images(self):
+        client = app.test_client()
+        for size, edge in (("thumb", 300), ("screen", 1350), ("full", 2200)):
+            url = f"/issue/1/2?size={size}"
+            response = client.get(url)
+            self.assertEqual(
+                response.headers["Cache-Control"], "private, max-age=86400"
+            )
+            with Image.open(io.BytesIO(response.data)) as image:
+                self.assertEqual(max(image.size), edge)
+            with patch(
+                "app.pdfium.PdfDocument", side_effect=AssertionError("re-render")
+            ):
+                self.assertEqual(client.get(url).data, response.data)
+        self.assertEqual(client.get("/issue/1/2?size=other").status_code, 404)
+        self.assertEqual(client.get("/api").headers["Cache-Control"], "no-store")
+        self.assertEqual(client.get("/issue/1/download?size=screen").status_code, 403)
 
     def test_access(self):
         c = app.test_client()

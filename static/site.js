@@ -1,3 +1,4 @@
+import { createBook } from "./book.js";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   modal = $("dialog");
@@ -78,7 +79,8 @@ function reader(x) {
   const stage = $("#stage"),
     range = $(".controls input"),
     buttons = [...document.querySelectorAll(".controls button")];
-  function draw() {
+  const book = createBook(stage, x);
+  function draw(direction = 0) {
     if (double && page > 1) page -= page % 2;
     const end = double && page > 1 ? Math.min(page + 1, x.pages) : page;
     range.value = page;
@@ -88,15 +90,8 @@ function reader(x) {
     buttons[1].disabled = end === x.pages;
     buttons[2].classList.toggle("on", double);
     buttons[3].classList.toggle("on", grid);
-    stage.className = grid ? "thumbs" : "";
-    stage.innerHTML = grid
-      ? Array.from(
-          { length: x.pages },
-          (_, j) =>
-            `<button data-page="${j + 1}"><img loading="lazy" src="/issue/${x.id}/${j + 1}" alt="">${j + 1}</button>`,
-        ).join("")
-      : `<div class="spread" style="width:${zoom * 100}%;height:${zoom * 100}%">${[page, ...(end !== page ? [end] : [])].map((p) => `<img alt="Page ${p}" src="/issue/${x.id}/${p}">`).join("")}</div>`;
-    stage.scrollTo(0, 0);
+    if (grid) book.thumbnails();
+    else book.show(page, end, double, zoom, direction);
   }
   turn = (d) => {
     page = Math.min(
@@ -104,7 +99,7 @@ function reader(x) {
       Math.max(1, page + (double && page !== 1 ? 2 : 1) * d),
     );
     grid = false;
-    draw();
+    draw(d);
   };
   stage.onclick = (e) => {
     let t = e.target.closest("[data-page]");
