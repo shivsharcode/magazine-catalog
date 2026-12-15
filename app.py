@@ -4,11 +4,16 @@ from pathlib import Path
 import click
 from flask import Flask, abort, g, request, send_file, render_template
 from werkzeug.security import generate_password_hash, check_password_hash
-from PIL import Image
+from PIL import Image, ImageOps
+from functools import lru_cache
+import shutil
 import pypdfium2 as pdfium
+from pypdfium2.raw import FPDF_ERR_PASSWORD
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 52 * 1024**2
+UPLOAD_LIMIT = 52 * 1024**2
+# Allow multipart boundaries and field headers in addition to the file limit.
+app.config["MAX_CONTENT_LENGTH"] = UPLOAD_LIMIT + 65536
 root = Path(app.root_path)
 store = Path(os.getenv("CATALOG_DATA", app.instance_path))
 store.mkdir(exist_ok=True, parents=True)
@@ -36,6 +41,7 @@ with app.app_context():
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT REFERENCES users ON DELETE CASCADE,expires INTEGER);
     CREATE TABLE IF NOT EXISTS attempts(email TEXT, at INTEGER);
     CREATE TABLE IF NOT EXISTS issues(id INTEGER PRIMARY KEY,title TEXT,body INTEGER,pages INTEGER,download INTEGER,cover BLOB,pdf BLOB);
+    CREATE TABLE IF NOT EXISTS thumbnails(issue INTEGER PRIMARY KEY REFERENCES issues ON DELETE CASCADE, image BLOB NOT NULL);
     INSERT OR IGNORE INTO issues VALUES(1,'Halcyon',0,12,0,NULL,NULL);
     """)
 
@@ -93,11 +99,29 @@ def headers(response):
     return response
 
 
+@app.errorhandler(sqlite3.OperationalError)
+def database_error(e):
+    if getattr(e, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+        return (
+            dict(error="Server storage is full. Contact the site administrator."),
+            507,
+        )
+    app.logger.exception("Database operation failed")
+    return dict(error="Database unavailable. Please try again."), 503
+
+
 @app.errorhandler(400)
 @app.errorhandler(403)
 @app.errorhandler(409)
 @app.errorhandler(413)
 def error(e):
+    if e.code == 413:
+        return (
+            dict(
+                error="The PDF and optional cover together must be 52 MiB or smaller."
+            ),
+            413,
+        )
     return dict(error=e.description), e.code
 
 
@@ -166,6 +190,132 @@ def login():
     return response
 
 
+def file_size(stream):
+    stream.seek(0, os.SEEK_END)
+    size = stream.tell()
+    stream.seek(0)
+    return size
+
+
+def prepare_cover(stream):
+    try:
+        with Image.open(stream, formats=["JPEG", "PNG"]) as cover:
+            # JPEG draft decoding downsamples before allocating the full image.
+            max_pixels = 64 if cover.format == "JPEG" else 32
+            if cover.width * cover.height > max_pixels * 1_000_000:
+                abort(
+                    400,
+                    f"Cover dimensions are {cover.width} × {cover.height}. Resize to {max_pixels} megapixels or less, or omit the cover.",
+                )
+            if cover.format == "JPEG":
+                cover.draft("RGB", (850, 850))
+            cover.thumbnail((850, 1200))
+            oriented = ImageOps.exif_transpose(cover)
+            rgba = oriented.convert("RGBA")
+            rgb = Image.new("RGB", rgba.size, "white")
+            rgb.paste(rgba, mask=rgba.getchannel("A"))
+            out = io.BytesIO()
+            rgb.save(out, "JPEG", quality=86, optimize=True)
+            return out.getvalue(), thumbnail(rgb)
+    except (Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+        abort(
+            400,
+            "The cover could not be read. Choose a valid JPG or PNG, or leave it blank.",
+        )
+
+
+def thumbnail(image):
+    image.thumbnail((440, 610), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "WEBP", quality=80)
+    return out.getvalue()
+
+
+@lru_cache(maxsize=64)
+def old_thumbnail(i):
+    # Publications created before thumbnails were stored, including Halcyon.
+    source = (
+        root / "static/cover.jpg"
+        if i == 1
+        else io.BytesIO(
+            db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()[0]
+        )
+    )
+    with Image.open(source) as image:
+        return thumbnail(image)
+
+
+def publish(body):
+    title = request.form.get("title", "").strip()
+    if not 1 <= len(title) <= 140:
+        abort(400, "Enter a publication name.")
+    pdf_file = request.files.get("pdf")
+    if not pdf_file:
+        abort(400, "Choose a PDF to publish.")
+    pdf = pdf_file.stream
+    length = file_size(pdf)
+    cover_file = request.files.get("cover")
+    total = length + (file_size(cover_file.stream) if cover_file else 0)
+    if total > UPLOAD_LIMIT:
+        abort(413)
+    cover, preview = prepare_cover(cover_file.stream) if cover_file else (None, None)
+    # Some exporters add a UTF-8 marker or whitespace before the PDF header.
+    header = pdf.read(1024).removeprefix(b"\xef\xbb\xbf").lstrip()
+    if not header.startswith(b"%PDF-"):
+        abort(400, "The publication must be a PDF file.")
+    pdf.seek(0)
+    try:
+        with lock, pdfium.PdfDocument(pdf) as doc:
+            pages = len(doc)
+    except pdfium.PdfiumError as exc:
+        if exc.err_code == FPDF_ERR_PASSWORD:
+            abort(400, "The PDF requires a password. Upload an unlocked copy.")
+        abort(400, "The PDF could not be opened. Export it again and retry.")
+    if not 1 <= pages <= 500:
+        abort(400, f"The PDF contains {pages} pages. Choose a PDF with 1–500 pages.")
+
+    # Keep the original PDF byte-for-byte without making large copies in RAM.
+    pdf.seek(0)
+    row = db().execute(
+        "INSERT INTO issues(title,body,pages,download,cover,pdf) VALUES(?,?,?,?,?,zeroblob(?))",
+        (title, body, pages, int("download" in request.form), cover, length),
+    )
+    with db().blobopen("issues", "pdf", row.lastrowid) as blob:
+        shutil.copyfileobj(pdf, blob, length=256 * 1024)
+    if preview:
+        db().execute(
+            "INSERT INTO thumbnails(issue, image) VALUES(?,?)", (row.lastrowid, preview)
+        )
+
+
+def serve_cover(i):
+    item = (
+        db()
+        .execute("SELECT cover IS NULL AS missing FROM issues WHERE id=?", (i,))
+        .fetchone()
+    )
+    if not item:
+        abort(404)
+    if i != 1 and item["missing"]:
+        response = send_file(
+            root / "static/default-cover.svg", mimetype="image/svg+xml"
+        )
+    elif request.args.get("size") == "thumb":
+        row = (
+            db().execute("SELECT image FROM thumbnails WHERE issue=?", (i,)).fetchone()
+        )
+        response = app.response_class(
+            row[0] if row else old_thumbnail(i), mimetype="image/webp"
+        )
+    elif i == 1:
+        response = send_file(root / "static/cover.jpg")
+    else:
+        data = db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()[0]
+        response = app.response_class(data, mimetype="image/jpeg")
+    response.headers["Cache-Control"] = "private, max-age=604800"
+    return response
+
+
 @app.post("/manage/<action>")
 def manage(action):
     u = g.user
@@ -203,30 +353,7 @@ def manage(action):
                 "DELETE FROM users WHERE email=? AND body IS NOT NULL", (f["email"],)
             )
         elif action == "upload" and body is not None:
-            title = f.get("title", "").strip()
-            if not 1 <= len(title) <= 140:
-                abort(400, "Enter a publication name.")
-            try:
-                cover = Image.open(request.files["cover"].stream, formats=["JPEG"])
-                if cover.width * cover.height > 24000000:
-                    raise ValueError()
-                cover.thumbnail((850, 1200))
-                out = io.BytesIO()
-                cover.convert("RGB").save(out, "JPEG", quality=90)
-                pdf = request.files["pdf"].read()
-                with lock, pdfium.PdfDocument(pdf) as doc:
-                    pages = len(doc)
-                    if not 1 <= pages <= 500 or not pdf.startswith(b"%PDF-"):
-                        raise ValueError()
-            except Exception:
-                abort(
-                    400,
-                    "Use a JPG cover up to 24 megapixels and an unlocked PDF of 1–500 pages.",
-                )
-            db().execute(
-                "INSERT INTO issues(title,body,pages,download,cover,pdf) VALUES(?,?,?,?,?,?)",
-                (title, body, pages, int("download" in f), out.getvalue(), pdf),
-            )
+            publish(body)
         elif action == "toggle" and body is not None:
             if (
                 not db()
@@ -245,13 +372,7 @@ def manage(action):
 @app.get("/issue/<int:i>/<kind>")
 def media(i, kind):
     if kind == "cover":
-        item = db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()
-        if not item:
-            abort(404)
-        return send_file(
-            root / "static/cover.jpg" if i == 1 else io.BytesIO(item[0]),
-            mimetype="image/jpeg",
-        )
+        return serve_cover(i)
     row = db().execute("SELECT pages,download FROM issues WHERE id=?", (i,)).fetchone()
     if not row:
         abort(404)

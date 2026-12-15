@@ -757,3 +757,27 @@ button:disabled {
 .leaf img + img {
   transform: rotateY(180deg);
 }
+form label span {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 13px;
+  margin-left: 4px;
+}
+.upload-size {
+  margin-top: 18px;
+}
+.upload-size progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--red);
+  display: block;
+}
+
+.remove-cover {
+  font-size: 14px;
+  color: var(--red);
+  margin-top: 6px;
+}
+.cover-note[hidden] {
+  display: none;
+}

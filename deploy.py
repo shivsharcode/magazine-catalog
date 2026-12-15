@@ -154,6 +154,22 @@ for attempt in range(12):
                 and page.content.startswith(b"\xff\xd8")
                 and "max-age=86400" in page.headers.get("Cache-Control", "")
             ):
+                script = requests.get(f"https://{domain}/static/site.js", timeout=15)
+                if "image/png" not in script.text:
+                    time.sleep(5)
+                    continue
+                cover = requests.get(
+                    f"https://{domain}/issue/1/cover?size=thumb", timeout=15
+                )
+                assert cover.ok and cover.content[8:12] == b"WEBP"
+                assert "max-age=604800" in cover.headers.get("Cache-Control", "")
+                generic = requests.get(
+                    f"https://{domain}/static/default-cover.svg", timeout=15
+                )
+                assert generic.ok and b"<svg" in generic.content
+                print(
+                    f"::notice::Verified publication form, default cover and {len(cover.content)} byte WebP thumbnail"
+                )
                 assert requests.get(f"https://{domain}/static/book.js", timeout=15).ok
                 thumb = requests.get(
                     f"https://{domain}/issue/1/1?size=thumb", timeout=15
@@ -167,7 +183,6 @@ for attempt in range(12):
                     f"::notice::Reader verified, cover {len(page.content)} bytes, thumbnail {len(thumb.content)} bytes"
                 )
                 assert requests.get(f"https://{domain}/", timeout=15).ok
-                assert requests.get(f"https://{domain}/static/site.js", timeout=15).ok
                 print(f"::notice::Verified live catalog and reader https://{domain}/")
                 break
     except (requests.RequestException, ValueError, KeyError):

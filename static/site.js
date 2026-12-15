@@ -58,7 +58,7 @@ function listing(title, list) {
         )
         .map(
           (x) =>
-            `<article><a href="#read/${x.id}"><img src="/issue/${x.id}/cover" alt="Read ${esc(x.title)}"><h3>${esc(x.title)}${x.id === 1 ? " · June 2023" : ""}</h3></a><small>${bodies[x.body]} · ${x.pages} pages</small><div class="row"><a class="btn" href="#read/${x.id}">Read issue</a>${save(x.id)}${download(x)}</div></article>`,
+            `<article><a href="#read/${x.id}"><img loading="lazy" decoding="async" src="/issue/${x.id}/cover?size=thumb" alt="Read ${esc(x.title)}"><h3>${esc(x.title)}${x.id === 1 ? " · June 2023" : ""}</h3></a><small>${bodies[x.body]} · ${x.pages} pages</small><div class="row"><a class="btn" href="#read/${x.id}">Read issue</a>${save(x.id)}${download(x)}</div></article>`,
         )
         .join("") ||
       `<p>${q ? "No matching publications." : title === "Saved" ? "Use the bookmark icon to save issues on this device." : "No publications yet."}</p>`;
@@ -148,6 +148,100 @@ function form(action, title, fields, submit) {
   $(".close").onclick = () => modal.close();
   modal.showModal();
 }
+function uploadForm() {
+  form(
+    "upload",
+    "Upload publication",
+    `
+    <label>Publication name<input name="title" maxlength="140" required></label>
+    <label>Magazine or paper (PDF)<input name="pdf" type="file" accept="application/pdf,.pdf" required></label>
+    <label>Cover (JPG or PNG) <span>Optional</span><input name="cover" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png"></label>
+    <small class="cover-note">Leave blank to use the standard Folio cover.</small>
+    <button class="remove-cover" type="button" hidden>Remove cover</button>
+    <label><input type="checkbox" name="download"> Allow PDF downloads</label>
+    <div class="upload-size"><progress max="1" value="0" aria-label="Upload size"></progress><small aria-live="polite"></small></div>
+  `,
+    "Publish",
+  );
+  const f = modal.querySelector("form");
+  const progress = f.querySelector("progress"),
+    status = f.querySelector(".upload-size small");
+  const button = f.querySelector(".btn");
+  const remove = f.querySelector(".remove-cover");
+  const cover = f.elements.namedItem("cover");
+  remove.onclick = () => {
+    cover.value = "";
+    update();
+    cover.focus();
+  };
+  const limit = 52 * 1024 ** 2;
+  function update() {
+    remove.hidden = !cover.files.length;
+    f.querySelector(".cover-note").hidden = !remove.hidden;
+    const bytes = [...f.querySelectorAll("input[type=file]")].reduce(
+      (sum, i) => sum + (i.files[0]?.size || 0),
+      0,
+    );
+    progress.value = bytes / limit;
+    progress.setAttribute("aria-label", "Upload size");
+    status.textContent = bytes
+      ? (bytes / 1024 ** 2).toFixed(2) + " of 52 MiB selected"
+      : "Up to 52 MiB for both files together";
+    button.disabled = bytes > limit;
+    f.querySelector("output").textContent = button.disabled
+      ? "Selected files exceed 52 MiB. Use smaller files or remove the cover."
+      : "";
+  }
+  f.onchange = update;
+  update();
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (button.disabled) return;
+    const data = new FormData(f);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/manage/upload");
+    xhr.setRequestHeader("X-Catalog", "1");
+    xhr.responseType = "json";
+    xhr.timeout = 10 * 60 * 1000;
+    const fields = [...modal.querySelectorAll("input,button")];
+    fields.forEach((field) => (field.disabled = true));
+    modal.oncancel = (e) => e.preventDefault();
+    button.textContent = "Publishing…";
+    f.querySelector("output").textContent = "";
+    progress.setAttribute("aria-label", "Upload progress");
+    progress.value = 0;
+    status.textContent = "Starting upload…";
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        progress.value = event.loaded / event.total;
+        status.textContent =
+          event.loaded === event.total
+            ? "Checking files and saving…"
+            : "Uploading " + Math.floor(progress.value * 100) + "%";
+      }
+    };
+    xhr.onloadend = () => {
+      modal.oncancel = null;
+      if (xhr.status === 200 && xhr.response?.ok) {
+        location.reload();
+        return;
+      }
+      fields.forEach((field) => (field.disabled = false));
+      button.textContent = "Publish";
+      update();
+      const fallback =
+        xhr.status === 413
+          ? "The server rejected the upload size. Try a smaller PDF or omit the cover."
+          : xhr.status
+            ? "Publication failed (HTTP " + xhr.status + "). Please try again."
+            : "Connection interrupted. Check your dashboard before trying again.";
+      f.querySelector("output").textContent = xhr.response?.error || fallback;
+    };
+    xhr.send(data);
+  };
+}
+
 function dashboard() {
   let admin = user.body === null;
   main.innerHTML =
@@ -231,13 +325,7 @@ document.onclick = (e) => {
         password("New password (10+ characters)"),
       "Change password",
     );
-  if (a === "upload")
-    form(
-      a,
-      "Upload publication",
-      '<label>Publication name<input name="title" maxlength="140" required></label><label>Cover (JPG)<input name="cover" type="file" accept="image/jpeg" required></label><label>Magazine or paper (PDF)<input name="pdf" type="file" accept="application/pdf" required></label><small>52 MB combined maximum</small><label><input type="checkbox" name="download"> Allow PDF downloads</label>',
-      "Publish",
-    );
+  if (a === "upload") uploadForm();
   if (["logout", "toggle", "remove"].includes(a)) {
     let data = new FormData();
     if (a === "remove") {

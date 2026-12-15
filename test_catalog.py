@@ -38,6 +38,59 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(client.get("/api").headers["Cache-Control"], "no-store")
         self.assertEqual(client.get("/issue/1/download?size=screen").status_code, 403)
 
+    def test_upload_options(self):
+        c = app.test_client()
+        headers = {"X-Catalog": "1"}
+        from app import account
+
+        credentials = dict(email="png@example.org", password="test-password")
+        with app.test_request_context(method="POST", data=credentials):
+            account(1)
+        self.assertEqual(
+            c.post("/login", data=credentials, headers=headers).status_code, 200
+        )
+
+        pdf = (root / "halcyon.pdf").read_bytes()
+
+        def upload(data=pdf, cover=None):
+            fields = dict(
+                title="Publication", pdf=(io.BytesIO(data), "test.pdf"), download="on"
+            )
+            if cover is not None:
+                fields["cover"] = (io.BytesIO(cover), "cover.png")
+            return c.post("/manage/upload", data=fields, headers=headers)
+
+        for result, message in [
+            (upload(cover=b"wrong"), "cover"),
+            (upload(b"%PDF-invalid"), "PDF"),
+            (upload(b"wrong"), "PDF"),
+        ]:
+            self.assertEqual(result.status_code, 400)
+            self.assertIn(message, result.json["error"])
+        with patch("app.UPLOAD_LIMIT", len(pdf)):
+            self.assertEqual(upload(cover=b"x").status_code, 413)
+        self.assertTrue(upload().json["ok"])
+        issue = c.get("/api").json["issues"][0]["id"]
+        with c.get(f"/issue/{issue}/cover?size=thumb") as fallback:
+            self.assertEqual(fallback.mimetype, "image/svg+xml")
+            self.assertIn(b"Folio", fallback.data)
+        self.assertEqual(c.get(f"/issue/{issue}/1").status_code, 200)
+        png = io.BytesIO()
+        Image.new("RGBA", (900, 1200), (255, 0, 0, 0)).save(png, "PNG")
+        marked = b"\xef\xbb\xbf\n" + pdf
+        self.assertEqual(upload(marked, png.getvalue()).status_code, 200)
+        issue = c.get("/api").json["issues"][0]["id"]
+        self.assertEqual(c.get(f"/issue/{issue}/download").data, marked)
+        for i in [issue, 1]:
+            thumb = c.get(f"/issue/{i}/cover?size=thumb")
+            self.assertEqual(thumb.mimetype, "image/webp")
+            self.assertEqual(thumb.cache_control.max_age, 604800)
+            with Image.open(io.BytesIO(thumb.data)) as image:
+                self.assertLessEqual(image.width, 440)
+                self.assertLessEqual(image.height, 610)
+                if i == issue:
+                    self.assertGreater(min(image.getpixel((0, 0))), 245)
+
     def test_access(self):
         c = app.test_client()
         admin = dict(email="admin@example.org", password="test-password")
