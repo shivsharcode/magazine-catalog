@@ -10,6 +10,55 @@
   <body>
     <header></header>
     <main></main>
+    {% set compose = "https://mail.google.com/mail/?view=cm&fs=1&to=itcom@iimamritsar.ac.in" %}
+    <footer>
+      <div class="wrap">
+        <a class="research-link" href="#student-bodies/research-papers">
+          Want to add your publication here?
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M5 19 19 5M6 5h13v13"/>
+          </svg>
+        </a>
+        <div class="footer-links">
+          <a href="#about">About us</a>
+          <a href="{{ compose }}" target="_blank" rel="noopener">Contact us</a>
+          {% if patreon %}
+          <a href="{{ patreon }}" target="_blank" rel="noopener">Support us</a>
+          {% else %}
+          <span class="support">Support us <small>Coming soon</small></span>
+          {% endif %}
+        </div>
+      </div>
+    </footer>
+    <template id="about">
+      <section class="about-intro">
+        <div class="label">About us</div>
+        <h1>The IT Committee</h1>
+        <p>We’re the student team behind Folio at IIM Amritsar. We built this library so that a newsletter, a club magazine or a research paper can find readers long after its release.</p>
+        <p>We help student bodies get publishing access, maintain the reader and manage research submissions. If you need help publishing an issue or reading one, <a class="inline-link" href="{{ compose }}" target="_blank" rel="noopener">contact the IT Committee</a>.</p>
+      </section>
+      <section class="coordinators">
+        <h2>Meet our coordinators</h2>
+        <div class="teams">
+          {% for group,photo in photos.items() %}
+          <figure>
+            {% if photo %}
+            <img src="{{ photo }}" alt="{{ group }} coordinators of the IT Committee at IIM Amritsar">
+            {% else %}
+            <div class="team-placeholder">
+              <svg viewBox="0 0 80 50" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                <circle cx="40" cy="14" r="10"/><circle cx="15" cy="18" r="7"/><circle cx="65" cy="18" r="7"/>
+                <path d="M22 46v-4a18 13 0 0 1 36 0v4M3 42v-3a13 10 0 0 1 20-8m34 0a13 10 0 0 1 20 8v3"/>
+              </svg>
+              Group photo coming soon
+            </div>
+            {% endif %}
+            <figcaption>{{ group }} Coordinators</figcaption>
+          </figure>
+          {% endfor %}
+        </div>
+      </section>
+    </template>
     <dialog></dialog>
   </body>
 </html>

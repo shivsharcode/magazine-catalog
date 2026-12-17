@@ -12,7 +12,7 @@ def verify_catalog(base):
     get("")
     get("static/site.js")
     catalog = get("api").json()
-    assert len(catalog["bodies"]) == 26 and catalog["user"] is None
+    assert len(catalog["bodies"]) == 28 and catalog["user"] is None
     featured = catalog["featured_id"]
     if not catalog["issues"]:
         assert featured is None
@@ -23,12 +23,11 @@ def verify_catalog(base):
     path = f"issue/{featured}/"
     if not issue["download"]:
         assert requests.get(base + path + "download", timeout=15).status_code == 403
-    cover = get(path + "cover?size=thumb")
-    assert cover.headers["Content-Type"].split(";")[0] in (
-        "image/webp",
-        "image/svg+xml",
-    )
-    assert "max-age=604800" in cover.headers.get("Cache-Control", "")
+    for size in ("small", "thumb"):
+        cover = get(path + "cover?size=" + size)
+        expected = "image/webp" if issue["has_cover"] else "image/svg+xml"
+        assert cover.headers["Content-Type"].split(";")[0] == expected
+        assert "max-age=604800" in cover.headers.get("Cache-Control", "")
     page = get(path + "1")
     thumb = get(path + "1?size=thumb")
     assert page.content.startswith(b"\xff\xd8") and thumb.content.startswith(

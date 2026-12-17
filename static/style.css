@@ -175,6 +175,17 @@ main p button {
 .btn:hover {
   background: #712019;
 }
+.btn[data-action="logout"] {
+  flex-shrink: 0;
+  height: 42px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.btn:focus-visible,
+main .research-link:focus-visible {
+  outline: 3px solid var(--red);
+  outline-offset: 3px;
+}
 .save {
   border: 1px solid #cbbcaa;
   width: 46px;
@@ -291,6 +302,53 @@ b {
 }
 .heading {
   margin: 40px 0 21px;
+}
+.heading h2 {
+  scroll-margin-top: 24px;
+}
+.pagination {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.pagination small {
+  margin: 0;
+}
+.pagination div {
+  display: flex;
+  gap: 6px;
+}
+.pagination :is(a, span) {
+  display: grid;
+  place-items: center;
+  width: clamp(33px, 11vw, 42px);
+  height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-weight: 600;
+  background: white;
+}
+.pagination a:hover {
+  color: var(--red);
+  border-color: var(--red);
+}
+.pagination [aria-current] {
+  color: white;
+  background: var(--red);
+  border-color: var(--red);
+}
+.pagination [aria-hidden] {
+  opacity: 0.4;
+}
+@media (max-width: 650px) {
+  .pagination {
+    flex-direction: column;
+    gap: 14px;
+  }
 }
 h2 {
   margin: 0;
@@ -858,7 +916,13 @@ main > .heading:first-child {
 .publication-manager .heading {
   margin-bottom: 12px;
 }
-.publication-list {
+@media (min-width: 761px) {
+  .admin-publications .search {
+    flex: 1;
+    max-width: 600px;
+  }
+}
+.publication-manager .publication-list {
   max-height: 400px;
   overflow: auto;
 }
@@ -909,5 +973,219 @@ main > .heading:first-child {
   }
   .publication-list small {
     font-size: 12px;
+  }
+}
+body:not(.reading) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+body:not(.reading) main {
+  flex: 1;
+  margin-block: 0;
+}
+.reading footer {
+  display: none;
+}
+.tabs,
+.publication-manager .heading {
+  flex-wrap: wrap;
+}
+.publication-list .entry .issue-actions {
+  flex: 0 1 auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.issue-actions button:not([data-action="delete-publication"]) {
+  color: #44372e;
+  border-color: var(--line);
+}
+.issue-actions button:not([data-action="delete-publication"]):hover {
+  background: #f8f5f0;
+}
+.entry,
+article h3,
+main p {
+  overflow-wrap: anywhere;
+}
+.inline-link {
+  color: var(--red);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+footer {
+  border-top: 1px solid var(--line);
+  background: #f6f1e9;
+}
+footer .wrap {
+  min-height: 96px;
+  height: auto;
+  padding-block: 24px;
+}
+.footer-links,
+.support,
+.research-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.footer-links {
+  gap: 30px;
+  font-weight: 500;
+  flex-wrap: wrap;
+}
+footer a:hover,
+main .research-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.research-link {
+  font:
+    600 21px Serif4,
+    serif;
+  letter-spacing: -0.5px;
+  color: var(--red);
+  text-wrap: balance;
+}
+main .research-link {
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 20px;
+  padding: 13px 16px;
+  background: #ffedcd;
+  border: 1px solid #efcf99;
+  border-radius: 12px;
+  color: #77261e;
+  font: 600 clamp(18px, 2vw, 20px)/1.35 DM, sans-serif;
+  letter-spacing: -0.3px;
+  gap: 16px;
+}
+main .research-link svg {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border-radius: 50%;
+  background: var(--red);
+  color: white;
+}
+main .research-link:hover {
+  background: #ffe3b0;
+}
+.support {
+  color: var(--muted);
+}
+.support small {
+  font-size: 11px;
+  border: 1px solid #d7cec1;
+  border-radius: 14px;
+  padding: 3px 7px;
+  margin: 0;
+}
+.about-intro {
+  border-radius: 20px;
+  padding: 44px 5%;
+  background:
+    linear-gradient(90deg, #fbf1e1 35%, #fbf1e1ee 52%, #fbf1e120 88%),
+    url(amritsar-1560.webp) right center / cover;
+}
+.about-intro h1 {
+  font-size: clamp(38px, 5vw, 62px);
+  letter-spacing: -2px;
+  margin: 18px 0;
+}
+.about-intro p {
+  max-width: 57%;
+  line-height: 1.65;
+  font-size: 16px;
+  margin-bottom: 0;
+}
+.coordinators {
+  margin-top: 38px;
+}
+.teams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-top: 22px;
+}
+.teams figure {
+  border-radius: 16px;
+  overflow: hidden;
+  margin: 0;
+  background: white;
+  border: 1px solid var(--line);
+}
+.teams figcaption {
+  padding: 18px 20px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.teams img,
+.team-placeholder {
+  width: 100%;
+  aspect-ratio: 2.2;
+  object-fit: contain;
+  display: block;
+}
+.team-placeholder {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  background: #f6e4dd;
+  color: #843d30;
+}
+.team-placeholder svg {
+  width: 70px;
+  height: 44px;
+}
+.teams figure + figure .team-placeholder {
+  background: #e5eee8;
+  color: #416353;
+}
+@media (max-width: 900px) {
+  footer .wrap {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+  }
+  .publication-list .entry {
+    flex-wrap: wrap;
+  }
+  .publication-list .entry .issue-actions {
+    flex: 1 0 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .about-intro {
+    background: #fbf1e1;
+  }
+  .about-intro p {
+    max-width: none;
+  }
+}
+@media (max-width: 650px) {
+  .teams {
+    grid-template-columns: 1fr;
+  }
+  .about-intro {
+    padding: 28px 6%;
+  }
+  .about-intro p {
+    font-size: 15px;
+  }
+  .footer-links {
+    gap: 14px;
+    font-size: 13px;
+  }
+  footer .research-link {
+    font-size: 16px;
+  }
+  .publication-list button {
+    font-size: 13px;
+    padding: 7px;
   }
 }

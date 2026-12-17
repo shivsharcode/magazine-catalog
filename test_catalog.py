@@ -11,6 +11,112 @@ from app import app, root
 
 
 class CatalogTest(unittest.TestCase):
+    def test_publication_ownership(self):
+        from pathlib import Path
+        from app import (
+            account,
+            initialize_catalog,
+            pdfium,
+            NEWSLETTER,
+            NEWSLETTER_EMAIL,
+            RESEARCH,
+        )
+
+        def post(client, path, status=200, **fields):
+            with client.post(
+                "/" + path, data=fields, headers={"X-Catalog": "1"}
+            ) as response:
+                response.request.input_stream.close()
+                self.assertEqual(response.status_code, status, response.data)
+
+        def login(email):
+            client = app.test_client()
+            post(client, "login", email=email, password=password)
+            return client
+
+        def publish(client, body):
+            post(
+                client,
+                "manage/upload",
+                title="Issue",
+                body=body,
+                pdf=(io.BytesIO(pdf.getvalue()), "issue.pdf"),
+            )
+            issue = public.get("/api").json["issues"][0]
+            self.assertNotIn("owner", issue)
+            return issue
+
+        pdf = io.BytesIO()
+        with pdfium.PdfDocument.new() as doc:
+            doc.new_page(200, 300).close()
+            doc.save(pdf)
+        password = "test-password"
+        with tempfile.TemporaryDirectory() as folder, patch("app.store", Path(folder)):
+            with app.app_context():
+                initialize_catalog()
+            with app.test_request_context(
+                method="POST", data=dict(email="admin@example.org", password=password)
+            ):
+                account(None)
+            admin = login("admin@example.org")
+            public = app.test_client()
+            for body, email, status in [
+                (RESEARCH, "paper@example.org", 403),
+                (NEWSLETTER, "other@example.org", 400),
+                (0, NEWSLETTER_EMAIL, 400),
+                (NEWSLETTER, NEWSLETTER_EMAIL, 200),
+                (0, "first@example.org", 200),
+                (0, "second@example.org", 200),
+            ]:
+                post(
+                    admin,
+                    "manage/create",
+                    status,
+                    body=body,
+                    email=email,
+                    password=password,
+                )
+            first = login("first@example.org")
+            second = login("second@example.org")
+            for body in [RESEARCH, NEWSLETTER, 22, 0]:
+                issue = publish(admin, body)
+                self.assertEqual(issue["body"], body)
+                post(first, "manage/delete-publication", 403, id=issue["id"])
+            post(admin, "manage/rename", id=issue["id"], title="Admin issue")
+            post(first, "manage/rename", 403, id=1, title="Legacy")
+            post(first, "manage/delete-publication", 403, id=1)
+            post(first, "manage/toggle", id=1)
+
+            issue = publish(first, RESEARCH)
+            self.assertEqual(issue["body"], 0)
+            issue_id = issue["id"]
+            self.assertTrue(first.get("/api").json["issues"][0]["can_edit"])
+            self.assertFalse(second.get("/api").json["issues"][0]["can_edit"])
+            for other in (public, second):
+                post(other, "manage/rename", 403, id=issue_id, title="Changed")
+                post(other, "manage/delete-publication", 403, id=issue_id)
+                post(other, "manage/toggle", 403, id=issue_id)
+            post(first, "manage/rename", 400, id=issue_id, title="   ")
+            post(first, "manage/rename", id=issue_id, title="New title")
+            self.assertEqual(public.get("/api").json["issues"][0]["title"], "New title")
+            post(first, "manage/delete-publication", id=issue_id)
+            self.assertEqual(
+                public.get("/api").json["issues"][0]["title"], "Admin issue"
+            )
+
+            old_id = publish(first, 0)["id"]
+            post(admin, "manage/remove", email="first@example.org")
+            post(
+                admin,
+                "manage/create",
+                body=0,
+                email="first@example.org",
+                password=password,
+            )
+            replacement = login("first@example.org")
+            post(replacement, "manage/delete-publication", 403, id=old_id)
+            post(replacement, "manage/toggle", 403, id=old_id)
+
     def test_admin_deletion(self):
         from pathlib import Path
         from app import account, db, initialize_catalog
@@ -61,8 +167,15 @@ class CatalogTest(unittest.TestCase):
                 return public.get("/api").json["issues"][0]["id"]
 
             i = publish()
+            with patch(
+                "app.legacy_cover", side_effect=AssertionError("re-encoded cover")
+            ):
+                for suffix in ("", "?size=thumb", "?size=small"):
+                    self.assertEqual(
+                        public.get(f"/issue/{i}/cover{suffix}").mimetype, "image/webp"
+                    )
             self.assertEqual(delete(public, i), 403)
-            self.assertEqual(delete(publisher, i), 403)
+            self.assertEqual(delete(publisher, 1), 403)
             self.assertEqual(delete(admin, "abc"), 400)
             self.assertEqual(
                 admin.post("/manage/feature", data={"issue": i}, headers=h).status_code,
@@ -79,6 +192,11 @@ class CatalogTest(unittest.TestCase):
                     .execute("SELECT issue FROM thumbnails WHERE issue=?", (i,))
                     .fetchone()
                 )
+                self.assertIsNone(
+                    db()
+                    .execute("SELECT issue FROM small_covers WHERE issue=?", (i,))
+                    .fetchone()
+                )
             self.assertEqual(delete(admin, 1), 200)
             with app.app_context():
                 initialize_catalog()
@@ -87,14 +205,48 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(catalog["issues"], [])
             self.assertGreater(publish(), i)
             for removed in (1, i):
-                for route in ("1", "cover", "cover?size=thumb", "download"):
+                for route in (
+                    "1",
+                    "cover",
+                    "cover?size=thumb",
+                    "cover?size=small",
+                    "download",
+                ):
                     self.assertEqual(
                         public.get(f"/issue/{removed}/{route}").status_code, 404
                     )
 
+    def test_legacy_cover(self):
+        from pathlib import Path
+        from app import db, initialize_catalog, legacy_cover
+
+        with tempfile.TemporaryDirectory() as folder, patch("app.store", Path(folder)):
+            original = (root / "halcyon-cover.jpg").read_bytes()
+            with app.app_context(), db():
+                initialize_catalog()
+                db().execute("INSERT INTO issues(id,cover) VALUES(55,?)", (original,))
+            client = app.test_client()
+            self.addCleanup(legacy_cover.cache_clear)
+            for size in ("small", "thumb", "full"):
+                url = f"/issue/55/cover?size={size}"
+                response = client.get(url)
+                self.assertEqual(response.mimetype, "image/webp")
+                with Image.open(io.BytesIO(response.data)) as cover:
+                    self.assertEqual(cover.format, "WEBP")
+                with patch("app.webp", side_effect=AssertionError("cache miss")):
+                    self.assertEqual(client.get(url).data, response.data)
+            with app.app_context():
+                self.assertEqual(
+                    db().execute("SELECT cover FROM issues WHERE id=55").fetchone()[0],
+                    original,
+                )
+            self.assertEqual(
+                client.get("/issue/55/cover?size=unknown").status_code, 404
+            )
+
     def test_public(self):
         c = app.test_client()
-        self.assertEqual(len(c.get("/api").json["bodies"]), 26)
+        self.assertEqual(len(c.get("/api").json["bodies"]), 28)
         with c.get("/issue/1/cover") as cover:
             self.assertEqual(cover.status_code, 200)
         for i in range(1, 13):
@@ -211,6 +363,7 @@ class CatalogTest(unittest.TestCase):
         with patch("app.UPLOAD_LIMIT", len(pdf)):
             self.assertEqual(upload(cover=b"x").status_code, 413)
         self.assertTrue(upload().json["ok"])
+        self.assertFalse(c.get("/api").json["issues"][0]["has_cover"])
         issue = c.get("/api").json["issues"][0]["id"]
         with c.get(f"/issue/{issue}/cover?size=thumb") as fallback:
             self.assertEqual(fallback.mimetype, "image/svg+xml")
@@ -220,17 +373,24 @@ class CatalogTest(unittest.TestCase):
         Image.new("RGBA", (900, 1200), (255, 0, 0, 0)).save(png, "PNG")
         marked = b"\xef\xbb\xbf\n" + pdf
         self.assertEqual(upload(marked, png.getvalue()).status_code, 200)
+        self.assertTrue(c.get("/api").json["issues"][0]["has_cover"])
         issue = c.get("/api").json["issues"][0]["id"]
         self.assertEqual(c.get(f"/issue/{issue}/download").data, marked)
         for i in [issue, 1]:
-            thumb = c.get(f"/issue/{i}/cover?size=thumb")
-            self.assertEqual(thumb.mimetype, "image/webp")
-            self.assertEqual(thumb.cache_control.max_age, 604800)
-            with Image.open(io.BytesIO(thumb.data)) as image:
-                self.assertLessEqual(image.width, 440)
-                self.assertLessEqual(image.height, 610)
-                if i == issue:
-                    self.assertGreater(min(image.getpixel((0, 0))), 245)
+            for size, width, height in [
+                ("small", 240, 340),
+                ("thumb", 440, 610),
+                ("full", 850, 1200),
+            ]:
+                response = c.get(f"/issue/{i}/cover?size={size}")
+                self.assertEqual(response.mimetype, "image/webp")
+                self.assertEqual(response.cache_control.max_age, 604800)
+                with Image.open(io.BytesIO(response.data)) as image:
+                    self.assertEqual(image.format, "WEBP")
+                    self.assertLessEqual(image.width, width)
+                    self.assertLessEqual(image.height, height)
+                    if i == issue:
+                        self.assertGreater(min(image.getpixel((0, 0))), 245)
 
     def test_access(self):
         c = app.test_client()
@@ -251,7 +411,7 @@ class CatalogTest(unittest.TestCase):
         post("manage/create", 403, **publisher)
         post("login", **admin)
         post("manage/create", **publisher)
-        post("manage/upload", 403)
+        post("manage/upload", 400)
         post("manage/logout")
         post("login", **publisher)
         post("manage/create", 403, **publisher)

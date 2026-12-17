@@ -18,6 +18,9 @@ root = Path(app.root_path)
 store = Path(os.getenv("CATALOG_DATA", app.instance_path))
 store.mkdir(exist_ok=True, parents=True)
 bodies = (root / "bodies.txt").read_text().splitlines()
+NEWSLETTER = bodies.index("Newsletter")
+RESEARCH = bodies.index("Research Publications")
+NEWSLETTER_EMAIL = "newsletter@iimamritsar.ac.in"
 lock = threading.Lock()
 
 
@@ -41,7 +44,12 @@ def initialize_catalog():
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT REFERENCES users ON DELETE CASCADE,expires INTEGER);
     CREATE TABLE IF NOT EXISTS attempts(email TEXT, at INTEGER);
     CREATE TABLE IF NOT EXISTS issues(id INTEGER PRIMARY KEY,title TEXT,body INTEGER,pages INTEGER,download INTEGER,cover BLOB,pdf BLOB);
+    CREATE TABLE IF NOT EXISTS issue_publishers(
+        issue INTEGER PRIMARY KEY REFERENCES issues ON DELETE CASCADE,
+        email TEXT REFERENCES users(email) ON DELETE SET NULL
+    );
     CREATE TABLE IF NOT EXISTS thumbnails(issue INTEGER PRIMARY KEY REFERENCES issues ON DELETE CASCADE, image BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS small_covers(issue INTEGER PRIMARY KEY REFERENCES issues ON DELETE CASCADE, image BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS homepage(
         slot INTEGER PRIMARY KEY CHECK(slot=1),
         issue INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE
@@ -64,6 +72,10 @@ with app.app_context():
 def account(body):
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "")
+    if body == RESEARCH:
+        abort(403, "Research Publications is managed by administrators.")
+    if (body == NEWSLETTER) != (email == NEWSLETTER_EMAIL):
+        abort(400, f"The Newsletter account must use {NEWSLETTER_EMAIL}.")
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(password) < 10:
         abort(400, "Enter a valid email and at least 10 password characters.")
     try:
@@ -111,7 +123,8 @@ def headers(response):
     )
     if (
         request.endpoint == "static"
-        and request.view_args["filename"] in {"amritsar-900.webp", "amritsar-1560.webp"}
+        and request.view_args["filename"]
+        in {"amritsar-900.webp", "amritsar-1560.webp", "default-cover.svg"}
         and response.status_code in (200, 304)
     ):
         response.headers["Cache-Control"] = "public, max-age=2592000"
@@ -148,22 +161,51 @@ def error(e):
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    photos = {}
+    for group in ("Senior", "Junior"):
+        prefix = f"static/{group.lower()}-coordinators"
+        photos[group] = next(
+            (
+                f"/{prefix}.{ext}"
+                for ext in ("webp", "jpg", "png")
+                if (root / f"{prefix}.{ext}").is_file()
+            ),
+            None,
+        )
+    return render_template(
+        "index.html", photos=photos, patreon=os.getenv("PATREON_URL")
+    )
+
+
+def publication_permissions(user, issue):
+    same_body = user["body"] == issue["body"]
+    can_edit = user["body"] is None or (same_body and user["email"] == issue["owner"])
+    # Older issues have no ownership record. Preserve their existing download controls.
+    can_toggle = can_edit or (same_body and issue["tracked"] is None)
+    return dict(can_edit=can_edit, can_toggle=can_toggle)
 
 
 @app.get("/api")
 def catalog():
     admin = g.user and g.user["body"] is None
-    issues = [
-        dict(row)
-        for row in db().execute(
-            "SELECT id,title,body,pages,download FROM issues ORDER BY id DESC"
-        )
-    ]
+    issues = []
+    for row in db().execute("""SELECT i.id,i.title,i.body,i.pages,i.download,
+            i.id=1 OR i.cover IS NOT NULL AS has_cover,
+            p.issue AS tracked,p.email AS owner
+            FROM issues i LEFT JOIN issue_publishers p ON p.issue=i.id
+            ORDER BY i.id DESC"""):
+        item = {key: row[key] for key in ("id", "title", "body", "pages", "download")}
+        item["has_cover"] = bool(row["has_cover"])
+        if g.user:
+            item.update(publication_permissions(g.user, row))
+        issues.append(item)
     selection = db().execute("SELECT issue FROM homepage WHERE slot=1").fetchone()
     pinned = selection and any(item["id"] == selection["issue"] for item in issues)
     return dict(
         bodies=bodies,
+        newsletter=NEWSLETTER,
+        newsletter_email=NEWSLETTER_EMAIL,
+        research=RESEARCH,
         issues=issues,
         featured_id=(
             selection["issue"] if pinned else (issues[0]["id"] if issues else None)
@@ -242,9 +284,7 @@ def prepare_cover(stream):
             rgba = oriented.convert("RGBA")
             rgb = Image.new("RGB", rgba.size, "white")
             rgb.paste(rgba, mask=rgba.getchannel("A"))
-            out = io.BytesIO()
-            rgb.save(out, "JPEG", quality=86, optimize=True)
-            return out.getvalue(), thumbnail(rgb)
+            return webp(rgb), webp(rgb, "thumb"), webp(rgb, "small")
     except (Image.DecompressionBombError, OSError, ValueError, SyntaxError):
         abort(
             400,
@@ -252,31 +292,41 @@ def prepare_cover(stream):
         )
 
 
-def thumbnail(image):
-    image.thumbnail((440, 610), Image.Resampling.LANCZOS)
+COVER_SIZES = {"small": (240, 340), "thumb": (440, 610)}
+
+
+def webp(image, size="full"):
+    if size in COVER_SIZES:
+        image = image.copy()
+        image.thumbnail(COVER_SIZES[size], Image.Resampling.LANCZOS)
     out = io.BytesIO()
-    image.save(out, "WEBP", quality=80)
+    image.save(out, "WEBP", quality={"full": 82, "thumb": 78, "small": 75}[size])
     return out.getvalue()
 
 
-@lru_cache(maxsize=64)
-def old_thumbnail(i):
-    # Publications created before thumbnails were stored, including Halcyon.
-    source = (
-        root / "halcyon-cover.jpg"
-        if i == 1
-        else io.BytesIO(
-            db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()[0]
-        )
-    )
+@lru_cache(maxsize=32)
+def legacy_cover(i, size):
+    # Older uploads and the bundled issue have JPEG covers. Leave originals intact.
+    if i == 1:
+        source = root / "halcyon-cover.jpg"
+    else:
+        row = db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()
+        if not row:
+            abort(404)
+        source = io.BytesIO(row[0])
     with Image.open(source) as image:
-        return thumbnail(image)
+        return webp(image, size)
 
 
-def publish(body):
+def publication_title():
     title = request.form.get("title", "").strip()
     if not 1 <= len(title) <= 140:
         abort(400, "Enter a publication name.")
+    return title
+
+
+def publish(body):
+    title = publication_title()
     pdf_file = request.files.get("pdf")
     if not pdf_file:
         abort(400, "Choose a PDF to publish.")
@@ -286,7 +336,9 @@ def publish(body):
     total = length + (file_size(cover_file.stream) if cover_file else 0)
     if total > UPLOAD_LIMIT:
         abort(413)
-    cover, preview = prepare_cover(cover_file.stream) if cover_file else (None, None)
+    cover, preview, small = (
+        prepare_cover(cover_file.stream) if cover_file else (None, None, None)
+    )
     # Some exporters add a UTF-8 marker or whitespace before the PDF header.
     header = pdf.read(1024).removeprefix(b"\xef\xbb\xbf").lstrip()
     if not header.startswith(b"%PDF-"):
@@ -311,18 +363,34 @@ def publish(body):
                   ?,?,?,?,?,zeroblob(?))""",
         (title, body, pages, int("download" in request.form), cover, length),
     )
+    db().execute(
+        "INSERT INTO issue_publishers(issue,email) VALUES(?,?)",
+        (row.lastrowid, g.user["email"]),
+    )
     with db().blobopen("issues", "pdf", row.lastrowid) as blob:
         shutil.copyfileobj(pdf, blob, length=256 * 1024)
     if preview:
         db().execute(
             "INSERT INTO thumbnails(issue, image) VALUES(?,?)", (row.lastrowid, preview)
         )
+        db().execute(
+            "INSERT INTO small_covers(issue, image) VALUES(?,?)", (row.lastrowid, small)
+        )
 
 
 def serve_cover(i):
+    size = request.args.get("size", "full")
+    if size not in ("full", "thumb", "small"):
+        abort(404)
     item = (
         db()
-        .execute("SELECT cover IS NULL AS missing FROM issues WHERE id=?", (i,))
+        .execute(
+            """SELECT i.cover IS NULL AS missing,
+           CASE ? WHEN 'small' THEN s.image WHEN 'thumb' THEN t.image ELSE i.cover END AS image
+           FROM issues i LEFT JOIN thumbnails t ON t.issue=i.id
+           LEFT JOIN small_covers s ON s.issue=i.id WHERE i.id=?""",
+            (size, i),
+        )
         .fetchone()
     )
     if not item:
@@ -331,18 +399,11 @@ def serve_cover(i):
         response = send_file(
             root / "static/default-cover.svg", mimetype="image/svg+xml"
         )
-    elif request.args.get("size") == "thumb":
-        row = (
-            db().execute("SELECT image FROM thumbnails WHERE issue=?", (i,)).fetchone()
-        )
-        response = app.response_class(
-            row[0] if row else old_thumbnail(i), mimetype="image/webp"
-        )
-    elif i == 1:
-        response = send_file(root / "halcyon-cover.jpg")
     else:
-        data = db().execute("SELECT cover FROM issues WHERE id=?", (i,)).fetchone()[0]
-        response = app.response_class(data, mimetype="image/jpeg")
+        data = item["image"]
+        if not data or data[8:12] != b"WEBP":
+            data = legacy_cover(i, size)
+        response = app.response_class(data, mimetype="image/webp")
     response.headers["Cache-Control"] = "private, max-age=604800"
     return response
 
@@ -397,35 +458,48 @@ def manage(action):
                     )
             else:
                 abort(400, "Select a publication or the latest upload.")
-        elif action == "delete-publication" and body is None:
+        elif action in ("delete-publication", "rename", "toggle"):
             target = f.get("id", "")
             if not re.fullmatch(r"[1-9][0-9]{0,17}", target):
                 abort(400, "Choose a valid publication.")
-            if (
-                not db()
-                .execute("DELETE FROM issues WHERE id=?", (int(target),))
-                .rowcount
-            ):
-                abort(
-                    409,
-                    "This publication is already unavailable. Refresh the dashboard.",
+            # Keep permission checks and the mutation in the same transaction.
+            db().execute("BEGIN IMMEDIATE")
+            issue = (
+                db()
+                .execute(
+                    """SELECT i.body, p.issue AS tracked, p.email AS owner
+                FROM issues i LEFT JOIN issue_publishers p ON p.issue=i.id WHERE i.id=?""",
+                    (target,),
+                )
+                .fetchone()
+            )
+            if not issue:
+                abort(409, "This publication is unavailable. Refresh the dashboard.")
+            required = "can_toggle" if action == "toggle" else "can_edit"
+            if not publication_permissions(u, issue)[required]:
+                abort(403, "You can only manage your own publications.")
+            if action == "delete-publication":
+                db().execute("DELETE FROM issues WHERE id=?", (target,))
+            elif action == "rename":
+                db().execute(
+                    "UPDATE issues SET title=? WHERE id=?",
+                    (publication_title(), target),
+                )
+            else:
+                db().execute(
+                    "UPDATE issues SET download=1-download WHERE id=?", (target,)
                 )
         elif action == "remove" and body is None:
             db().execute(
                 "DELETE FROM users WHERE email=? AND body IS NOT NULL", (f["email"],)
             )
-        elif action == "upload" and body is not None:
-            publish(body)
-        elif action == "toggle" and body is not None:
-            if (
-                not db()
-                .execute(
-                    "UPDATE issues SET download=1-download WHERE body=? AND id=?",
-                    (body, f["id"]),
-                )
-                .rowcount
-            ):
+        elif action == "upload":
+            destination = f.get("body", type=int) if body is None else body
+            if destination not in range(len(bodies)):
+                abort(400, "Choose a student body for this publication.")
+            if destination == RESEARCH and body is not None:
                 abort(403)
+            publish(destination)
         else:
             abort(403)
     if action == "delete-publication":
@@ -473,7 +547,7 @@ def clear_issue_cache(issue):
         for key in list(rendered):
             if key[0] == issue:
                 rendered_bytes -= len(rendered.pop(key))
-        old_thumbnail.cache_clear()
+        legacy_cover.cache_clear()
 
 
 def page_response(i, number, size):

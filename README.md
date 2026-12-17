@@ -1,6 +1,6 @@
 # Folio · IIM Amritsar
 
-Python 3.12 with Flask, SQLite and PDFium. The directory includes all 26 named entries in the supplied list. Their order in bodies.txt determines permanent numeric IDs. Append new entries without reordering existing ones and update the category ranges and icons in static/site.js.
+Python 3.12 with Flask, SQLite and PDFium. The directory includes the original 26 student bodies plus Newsletter and Research Publications. Their order in bodies.txt determines permanent numeric IDs. Append new entries without reordering existing ones and update the category ranges and icons in static/site.js.
 
 ## Start a fresh copy
 
@@ -15,7 +15,17 @@ python3 -m venv .venv
 
 Use your own email and a unique password of at least 10 characters. Visit http://localhost:8000 on the machine running Flask. Use Publisher login, then Create account to assign a student body to an email. Give the publisher the initial password securely. They can change it under Profile & password. Removing an account ends its sessions and leaves issues intact.
 
+Admins can publish under any student body and manage every publication. Only admins can publish research papers. To activate Newsletter, select Newsletter under Create account and set the initial password for newsletter@iimamritsar.ac.in.
+
+Publishers can rename, delete and change download permissions on their own uploads. Only admins can rename or delete earlier issues whose uploader was never recorded. The original student body retains download controls on these issues. Revoking and recreating a publisher account does not transfer ownership.
+
 The included June 2023 Halcyon issue starts in read-only mode. An Alumni Committee account can enable PDF downloads. Readers can always capture displayed pages. Bookmarks stay in the current browser.
+
+Public listings show 12 issues per page. The browser searches all issue metadata and renders only the current page of cards. Page numbers and search terms are stored in the URL fragment. The featured issue remains separate from the grid.
+
+JPG and PNG uploads produce a WebP cover and two WebP previews (up to 240 × 340 and 440 × 610). Older JPEG covers are converted on demand and cached in memory. Issues without an uploaded cover share one SVG. Cover compression leaves the PDF and reader pages unchanged.
+
+The About us page uses static/senior-coordinators.webp and static/junior-coordinators.webp (also accepts .jpg or .png). Until these files are supplied the page shows placeholders. Set PATREON_URL to the full Patreon link to enable Support us in the footer.
 
 Run tests with `.venv/bin/python -m unittest -v`. Tests use temporary storage.
 
