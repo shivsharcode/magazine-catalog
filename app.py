@@ -124,7 +124,13 @@ def headers(response):
     if (
         request.endpoint == "static"
         and request.view_args["filename"]
-        in {"amritsar-900.webp", "amritsar-1560.webp", "default-cover.svg"}
+        in {
+            "amritsar-900.webp",
+            "amritsar-1560.webp",
+            "default-cover.svg",
+            "senior-coordinators.webp",
+            "junior-coordinators.webp",
+        }
         and response.status_code in (200, 304)
     ):
         response.headers["Cache-Control"] = "public, max-age=2592000"

@@ -156,11 +156,14 @@ for attempt in range(12):
             "static/default-cover.svg",
             "static/amritsar-900.webp",
             "static/amritsar-1560.webp",
+            "static/senior-coordinators.webp",
+            "static/junior-coordinators.webp",
         ):
             response = requests.get(base + asset, timeout=15)
             if response.content != Path(asset).read_bytes():
                 raise ValueError("Old assets are still being served")
             if asset.endswith(".webp"):
+                assert response.headers.get("Content-Type", "").startswith("image/webp")
                 assert "max-age=2592000" in response.headers.get("Cache-Control", "")
                 print(f"::notice::Verified {asset} cache and {len(response.content)} bytes")
         print("::notice::Live assets match this release")
