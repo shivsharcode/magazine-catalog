@@ -1,11 +1,6 @@
 name: PythonAnywhere
 on:
   workflow_dispatch:
-    inputs:
-      prune_releases:
-        description: Remove obsolete Folio releases before deploying, retaining active and previous copies
-        type: boolean
-        default: false
   push:
     branches: [main]
     paths-ignore: ["hosting_check.py", ".github/workflows/check.yml", "README.md"]
@@ -29,7 +24,6 @@ jobs:
           python -m pip install --only-binary=:all: --no-compile --target vendor -r requirements.txt
       - name: Deploy and verify Folio
         env:
-          PRUNE_RELEASES: ${{ inputs.prune_releases }}
           PA_USER: ${{ secrets.PYTHONANYWHERE_USERNAME || vars.PYTHONANYWHERE_USERNAME }}
           PA_TOKEN: ${{ secrets.PYTHONANYWHERE_API_TOKEN }}
         run: python deploy.py

@@ -133,6 +133,8 @@ def headers(response):
         }
         and response.status_code in (200, 304)
     ):
+        if request.view_args["filename"].endswith(".webp"):
+            response.mimetype = "image/webp"
         response.headers["Cache-Control"] = "public, max-age=2592000"
     elif request.endpoint != "media" or not response.cache_control.private:
         response.headers["Cache-Control"] = "no-store"

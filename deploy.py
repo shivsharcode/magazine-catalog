@@ -145,66 +145,6 @@ with zipfile.ZipFile("release.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for path in Path(directory).rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts:
                 archive.write(path)
-if existing and os.getenv("PRUNE_RELEASES") == "true":
-    # Run once against the currently active bundle before replacing it.
-    from textwrap import indent
-
-    original = read(wsgi)
-    hook = 'os.environ["CATALOG_DATA"] = str(data)'
-    source = original.decode()
-    if source != Path("hosting_wsgi.py").read_text() or source.count(hook) != 1:
-        raise SystemExit("::error::Unexpected WSGI configuration; cleanup skipped")
-    # Bootstrap a full account by reclaiming only checksum-identical copies
-    # of the bundled PDF in releases predating publisher tracking.
-    current = hashlib.sha256(read(home + "/.folio-release.zip")).hexdigest()[:16]
-    print("::notice::Read active bundle checksum")
-    folder = home + "/.folio-data/"
-    for endpoint_path in ("files/path" + folder, "files/tree/" + folder.lstrip("/"), "files/tree/?path=" + folder, "files/tree/"):
-        resp = requests.get(endpoint + endpoint_path, headers={"Authorization": "Token " + token}, timeout=90, allow_redirects=False)
-        names = set(re.findall(r'(?<![a-zA-Z0-9])([a-f0-9]{16})(?=[/"\s])', resp.text)) if resp.ok else set()
-        print(f"::notice::Directory query HTTP {resp.status_code}, {len(names)} candidate directories")
-        if current in names:
-            break
-    print(f"::notice::Found {len(names)} Folio release directories")
-    if current not in names:
-        raise SystemExit("::error::Could not identify active release; skipped cleanup")
-    saved = 0
-    for name in sorted(names - {current}):
-        prefix = folder + name + "/"
-        code = read(prefix + "app.py")
-        if not code or b"issue_publishers" in code or b"halcyon.pdf" not in code:
-            continue
-        copy = prefix + "halcyon.pdf"
-        if read(copy) == Path("halcyon.pdf").read_bytes():
-            api("DELETE", "files/path" + copy)
-            saved += 1
-            if saved == 4:
-                break
-    print(f"::notice::Reclaimed {saved} verified duplicate bundled PDFs")
-    receipt = ".prune-" + os.urandom(10).hex()
-    cleanup = Path("release_cleanup.py").read_text()
-    cleanup += f'''
-receipt = data / "{receipt}"
-if not receipt.exists():
-    receipt.write_text(str(prune_releases(data, project)))
-'''
-    temporary = source.replace(hook, indent(cleanup, "    ") + "\n" + hook)
-    compile(temporary, "maintenance", "exec")
-    upload(wsgi, temporary.encode())
-    try:
-        api("POST", site + "reload/")
-        for _ in range(12):
-            requests.get(f"https://{domain}/", timeout=30).raise_for_status()
-            result = read(home + "/.folio-data/" + receipt)
-            if result and result.isdigit():
-                print(f"::notice::Removed {int(result)} obsolete releases")
-                break
-            time.sleep(2)
-        else:
-            raise SystemExit("::error::Could not confirm release cleanup")
-    finally:
-        upload(wsgi, original)
-
 upload(home + "/.folio-release.zip", Path("release.zip").read_bytes())
 if not existing:
     api("POST", "webapps/", data={"domain_name": domain, "python_version": "python312"})
@@ -234,10 +174,18 @@ for attempt in range(12):
                 assert "max-age=2592000" in response.headers.get("Cache-Control", "")
                 print(f"::notice::Verified {asset} cache and {len(response.content)} bytes")
         print("::notice::Live assets match this release")
+        asset = "About Us"
+        html = requests.get(base, timeout=15).text
+        for group in ("senior", "junior"):
+            assert f'/static/{group}-coordinators.webp' in html
+        print("::notice::Verified both coordinator photos in the About Us template")
+        asset = "catalog"
         verify_catalog(base)
         print(f"::notice::Verified live catalog {base}")
         break
-    except (requests.RequestException, ValueError, KeyError, AssertionError):
+    except (requests.RequestException, ValueError, KeyError, AssertionError) as exc:
+        if attempt == 11:
+            print(f"::error::Verification failed at {asset}: {type(exc).__name__}")
         time.sleep(5)
 else:
     raise SystemExit(
