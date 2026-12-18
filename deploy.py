@@ -154,6 +154,28 @@ if existing and os.getenv("PRUNE_RELEASES") == "true":
     source = original.decode()
     if source != Path("hosting_wsgi.py").read_text() or source.count(hook) != 1:
         raise SystemExit("::error::Unexpected WSGI configuration; cleanup skipped")
+    # Bootstrap a full account by reclaiming only checksum-identical copies
+    # of the bundled PDF in releases predating publisher tracking.
+    current = hashlib.sha256(read(home + "/.folio-release.zip")).hexdigest()[:16]
+    folder = home + "/.folio-data/"
+    listing = api("GET", "files/tree/").text
+    names = set(re.findall(r".folio-data/([a-f0-9]{16})/app.py", listing))
+    print(f"::notice::Found {len(names)} Folio release directories")
+    if current not in names:
+        raise SystemExit("::error::Could not identify active release; skipped cleanup")
+    saved = 0
+    for name in sorted(names - {current}):
+        prefix = folder + name + "/"
+        code = read(prefix + "app.py")
+        if not code or b"issue_publishers" in code or b"halcyon.pdf" not in code:
+            continue
+        copy = prefix + "halcyon.pdf"
+        if read(copy) == Path("halcyon.pdf").read_bytes():
+            api("DELETE", "files/path" + copy)
+            saved += 1
+            if saved == 4:
+                break
+    print(f"::notice::Reclaimed {saved} verified duplicate bundled PDFs")
     receipt = ".prune-" + os.urandom(10).hex()
     cleanup = Path("release_cleanup.py").read_text()
     cleanup += f'''
