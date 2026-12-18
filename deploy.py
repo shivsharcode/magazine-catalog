@@ -157,9 +157,14 @@ if existing and os.getenv("PRUNE_RELEASES") == "true":
     # Bootstrap a full account by reclaiming only checksum-identical copies
     # of the bundled PDF in releases predating publisher tracking.
     current = hashlib.sha256(read(home + "/.folio-release.zip")).hexdigest()[:16]
+    print("::notice::Read active bundle checksum")
     folder = home + "/.folio-data/"
-    listing = api("GET", "files/tree/").text
-    names = set(re.findall(r".folio-data/([a-f0-9]{16})/app.py", listing))
+    for endpoint_path in ("files/path" + folder, "files/tree/" + folder.lstrip("/"), "files/tree/?path=" + folder, "files/tree/"):
+        resp = requests.get(endpoint + endpoint_path, headers={"Authorization": "Token " + token}, timeout=90, allow_redirects=False)
+        names = set(re.findall(r'(?<![a-zA-Z0-9])([a-f0-9]{16})(?=[/"\s])', resp.text)) if resp.ok else set()
+        print(f"::notice::Directory query HTTP {resp.status_code}, {len(names)} candidate directories")
+        if current in names:
+            break
     print(f"::notice::Found {len(names)} Folio release directories")
     if current not in names:
         raise SystemExit("::error::Could not identify active release; skipped cleanup")
