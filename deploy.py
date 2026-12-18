@@ -145,6 +145,39 @@ with zipfile.ZipFile("release.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for path in Path(directory).rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts:
                 archive.write(path)
+if existing and os.getenv("PRUNE_RELEASES") == "true":
+    # Run once against the currently active bundle before replacing it.
+    from textwrap import indent
+
+    original = read(wsgi)
+    hook = 'os.environ["CATALOG_DATA"] = str(data)'
+    source = original.decode()
+    if source != Path("hosting_wsgi.py").read_text() or source.count(hook) != 1:
+        raise SystemExit("::error::Unexpected WSGI configuration; cleanup skipped")
+    receipt = ".prune-" + os.urandom(10).hex()
+    cleanup = Path("release_cleanup.py").read_text()
+    cleanup += f'''
+receipt = data / "{receipt}"
+if not receipt.exists():
+    receipt.write_text(str(prune_releases(data, project)))
+'''
+    temporary = source.replace(hook, indent(cleanup, "    ") + "\n" + hook)
+    compile(temporary, "maintenance", "exec")
+    upload(wsgi, temporary.encode())
+    try:
+        api("POST", site + "reload/")
+        for _ in range(12):
+            requests.get(f"https://{domain}/", timeout=30).raise_for_status()
+            result = read(home + "/.folio-data/" + receipt)
+            if result and result.isdigit():
+                print(f"::notice::Removed {int(result)} obsolete releases")
+                break
+            time.sleep(2)
+        else:
+            raise SystemExit("::error::Could not confirm release cleanup")
+    finally:
+        upload(wsgi, original)
+
 upload(home + "/.folio-release.zip", Path("release.zip").read_bytes())
 if not existing:
     api("POST", "webapps/", data={"domain_name": domain, "python_version": "python312"})
