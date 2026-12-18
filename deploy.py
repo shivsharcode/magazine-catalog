@@ -35,6 +35,12 @@ def api(method, path, optional=False, **kwargs):
     if optional and response.status_code == 404:
         return None
     if not 200 <= response.status_code < 300:
+        if method == "POST" and path.startswith("files/path"):
+            reason = response.content.lower()
+            if any(term in reason for term in (b"quota", b"disk", b"space", b"storage")):
+                raise SystemExit("::error::Hosting storage limit reached during upload")
+            if b"permission" in reason:
+                raise SystemExit("::error::Hosting file write permission denied")
         raise SystemExit(
             f"::error::{method} {path.split('/')[0]} failed with HTTP {response.status_code}"
         )
@@ -47,6 +53,7 @@ def read(path):
 
 
 def upload(path, content):
+    print(f"::notice::Uploading {Path(path).name} ({len(content)} bytes)")
     api("POST", "files/path" + path, files={"content": (Path(path).name, content)})
 
 
