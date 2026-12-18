@@ -78,31 +78,38 @@ class CatalogTest(unittest.TestCase):
                 )
             first = login("first@example.org")
             second = login("second@example.org")
-            for body in [RESEARCH, NEWSLETTER, 22, 0]:
+            newsletter = login(NEWSLETTER_EMAIL)
+            for body in [RESEARCH, NEWSLETTER, 22]:
                 issue = publish(admin, body)
                 self.assertEqual(issue["body"], body)
+                self.assertFalse(first.get("/api").json["issues"][0]["can_edit"])
+                post(first, "manage/rename", 403, id=issue["id"], title="Changed")
                 post(first, "manage/delete-publication", 403, id=issue["id"])
-            post(admin, "manage/rename", id=issue["id"], title="Admin issue")
-            post(first, "manage/rename", 403, id=1, title="Legacy")
-            post(first, "manage/delete-publication", 403, id=1)
+            admin_issue = publish(admin, 0)
+            post(first, "manage/rename", id=admin_issue["id"], title="Admin issue")
+            post(first, "manage/toggle", 403, id=admin_issue["id"])
+            post(first, "manage/rename", id=1, title="Legacy")
             post(first, "manage/toggle", id=1)
+            post(first, "manage/delete-publication", id=1)
 
             issue = publish(first, RESEARCH)
             self.assertEqual(issue["body"], 0)
             issue_id = issue["id"]
             self.assertTrue(first.get("/api").json["issues"][0]["can_edit"])
-            self.assertFalse(second.get("/api").json["issues"][0]["can_edit"])
-            for other in (public, second):
+            self.assertTrue(second.get("/api").json["issues"][0]["can_edit"])
+            post(second, "manage/toggle", 403, id=issue_id)
+            for other in (public, newsletter):
                 post(other, "manage/rename", 403, id=issue_id, title="Changed")
                 post(other, "manage/delete-publication", 403, id=issue_id)
                 post(other, "manage/toggle", 403, id=issue_id)
             post(first, "manage/rename", 400, id=issue_id, title="   ")
-            post(first, "manage/rename", id=issue_id, title="New title")
+            post(second, "manage/rename", id=issue_id, title="New title")
             self.assertEqual(public.get("/api").json["issues"][0]["title"], "New title")
-            post(first, "manage/delete-publication", id=issue_id)
+            post(second, "manage/delete-publication", id=issue_id)
             self.assertEqual(
                 public.get("/api").json["issues"][0]["title"], "Admin issue"
             )
+            post(first, "manage/delete-publication", id=admin_issue["id"])
 
             old_id = publish(first, 0)["id"]
             post(admin, "manage/remove", email="first@example.org")
@@ -114,8 +121,9 @@ class CatalogTest(unittest.TestCase):
                 password=password,
             )
             replacement = login("first@example.org")
-            post(replacement, "manage/delete-publication", 403, id=old_id)
+            post(first, "manage/delete-publication", 403, id=old_id)
             post(replacement, "manage/toggle", 403, id=old_id)
+            post(replacement, "manage/delete-publication", id=old_id)
 
     def test_admin_deletion(self):
         from pathlib import Path

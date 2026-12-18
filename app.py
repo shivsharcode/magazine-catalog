@@ -178,10 +178,13 @@ def index():
 
 
 def publication_permissions(user, issue):
-    same_body = user["body"] == issue["body"]
-    can_edit = user["body"] is None or (same_body and user["email"] == issue["owner"])
-    # Older issues have no ownership record. Preserve their existing download controls.
-    can_toggle = can_edit or (same_body and issue["tracked"] is None)
+    admin = user["body"] is None
+    same_body = user["body"] == issue["body"] and issue["body"] != RESEARCH
+    can_edit = admin or same_body
+    # Download control stays with the uploader, or the body for untracked issues.
+    can_toggle = admin or (
+        same_body and (issue["tracked"] is None or user["email"] == issue["owner"])
+    )
     return dict(can_edit=can_edit, can_toggle=can_toggle)
 
 
@@ -477,7 +480,7 @@ def manage(action):
                 abort(409, "This publication is unavailable. Refresh the dashboard.")
             required = "can_toggle" if action == "toggle" else "can_edit"
             if not publication_permissions(u, issue)[required]:
-                abort(403, "You can only manage your own publications.")
+                abort(403, "You do not have permission to make this change.")
             if action == "delete-publication":
                 db().execute("DELETE FROM issues WHERE id=?", (target,))
             elif action == "rename":

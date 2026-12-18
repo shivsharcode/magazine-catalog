@@ -17,7 +17,7 @@ Use your own email and a unique password of at least 10 characters. Visit http:/
 
 Admins can publish under any student body and manage every publication. Only admins can publish research papers. To activate Newsletter, select Newsletter under Create account and set the initial password for newsletter@iimamritsar.ac.in.
 
-Publishers can rename, delete and change download permissions on their own uploads. Only admins can rename or delete earlier issues whose uploader was never recorded. The original student body retains download controls on these issues. Revoking and recreating a publisher account does not transfer ownership.
+Any active publisher account for a student body can rename and delete that body's issues, including older issues and uploads by an admin or a previous coordinator. For new uploads, only the original uploading account and admins can change download permissions. For older issues without an uploader record, the student body retains download controls.
 
 The included June 2023 Halcyon issue starts in read-only mode. An Alumni Committee account can enable PDF downloads. Readers can always capture displayed pages. Bookmarks stay in the current browser.
 
