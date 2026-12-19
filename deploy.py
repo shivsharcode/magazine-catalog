@@ -179,6 +179,11 @@ for attempt in range(12):
         for group in ("senior", "junior"):
             assert f'/static/{group}-coordinators.webp' in html
         print("::notice::Verified both coordinator photos in the About Us template")
+        asset = "publication request links"
+        draft = "mailto:itcom@iimamritsar.ac.in?subject=Request%20to%20add%20publication%20on%20Folio"
+        assert html.count(f'data-compose href="{draft}"') >= 3
+        assert 'id="mail-help"' in html
+        print("::notice::Verified publication request recipient, subject and email fallback")
         asset = "catalog"
         verify_catalog(base)
         print(f"::notice::Verified live catalog {base}")

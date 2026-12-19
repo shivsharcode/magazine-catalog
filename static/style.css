@@ -181,6 +181,17 @@ main p button {
   padding: 0 16px;
   font-size: 14px;
 }
+
+.btn[data-action="logout"] {
+  background: #4B5563;
+  /* background: #DC2626; */
+  color: white;
+}
+
+.btn[data-action="logout"]:hover {
+  background: #383e47;
+}
+
 .btn:focus-visible,
 main .research-link:focus-visible {
   outline: 3px solid var(--red);
