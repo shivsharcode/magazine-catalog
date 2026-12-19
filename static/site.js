@@ -143,29 +143,15 @@ function featureBanner(issue) {
   </section>`;
 }
 function studentBodies() {
-  const papers = filter === categories.length - 1;
-  main.innerHTML = `<div class="heading"><h2>Student bodies</h2>${search(papers ? "Search research papers" : "Search student bodies")}</div>
+  main.innerHTML = `<div class="heading"><h2>Student bodies</h2>${search("Search student bodies")}</div>
   <div class="tabs">${categories
     .map(([label, match], i) => {
-      const n =
-        i === categories.length - 1
-          ? counts[research]
-          : bodies.filter((_, j) => match(j)).length;
+      const n = bodies.filter((_, j) => match(j)).length;
       return `<button data-tab="${i}" aria-pressed="${i === filter}" class="${i === filter ? "active" : ""}">${label} <span>${n}</span></button>`;
     })
-    .join("")}</div><div class="directory-results ${papers ? "issues" : "cards"}"></div>`;
-  if (papers) {
-    const requestLink = $("footer .research-link").cloneNode(false);
-    requestLink.innerHTML = `Want to add your Research Paper on Folio? ${I("arrow-up-right")}`;
-    $(".directory-results").before(requestLink);
-    publicationGrid(
-      issues.filter((x) => x.body === research),
-      "No research papers yet.",
-    );
-  } else {
-    $(".search input").oninput = directory;
-    directory();
-  }
+    .join("")}</div><div class="directory-results cards"></div>`;
+  $(".search input").oninput = directory;
+  directory();
 }
 
 const PAGE_SIZE = 12;
@@ -246,11 +232,19 @@ function publicationGrid(list, empty, options = {}) {
 }
 
 function listing(title, list, intro = "") {
+  const papers = title === bodies[research];
   const contact =
     title === bodies[newsletter]
       ? `<p>Contact <a class="inline-link" href="mailto:${newsletter_email}">${newsletter_email}</a></p>`
       : "";
-  main.innerHTML = `${intro}<div class="heading"><h2>${title}</h2>${search("Search publications")}</div>${contact}<div class="issues"></div>`;
+  main.innerHTML = `${intro}<div class="heading"><h2>${title}</h2>${search(papers ? "Search research papers" : "Search publications")}</div>${contact}<div class="issues"></div>`;
+  if (papers) {
+    const requestLink = $("footer .research-link").cloneNode(false);
+    requestLink.innerHTML = `Want to add your Research Paper on Folio? ${I("arrow-up-right")}`;
+    $(".issues").before(requestLink);
+    publicationGrid(list, "No research papers yet.");
+    return;
+  }
   publicationGrid(
     list,
     title === "Saved"
