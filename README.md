@@ -23,6 +23,8 @@ The included June 2023 Halcyon issue starts in read-only mode. An Alumni Committ
 
 Public listings show 12 issues per page. The browser searches all issue metadata and renders only the current page of cards. Page numbers and search terms are stored in the URL fragment. The featured issue remains separate from the grid.
 
+At normal zoom, the reader loads up to 10 pages ahead, one page or two-page spread at a time. It waits for each set to decode before requesting the next. Preloading pauses when the tab is hidden, thumbnails are open, or the browser reports Data Saver mode. Closing the reader clears its in-memory page buffer.
+
 JPG and PNG uploads produce a WebP cover and two WebP previews (up to 240 × 340 and 440 × 610). Older JPEG covers are converted on demand and cached in memory. Issues without an uploaded cover share one SVG. Cover compression leaves the PDF and reader pages unchanged.
 
 The About us page uses static/senior-coordinators.webp and static/junior-coordinators.webp (also accepts .jpg or .png). Until these files are supplied the page shows placeholders. Set PATREON_URL to the full Patreon link to enable Support us in the footer.

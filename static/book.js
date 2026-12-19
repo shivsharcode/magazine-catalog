@@ -1,3 +1,5 @@
+const PAGES_AHEAD = 10;
+
 // Keep the displayed spread in place while the incoming images decode.
 export function createBook(stage, issue) {
   let revision = 0,
@@ -15,27 +17,83 @@ export function createBook(stage, issue) {
       img.fetchPriority = priority;
       img.alt = "Page " + p;
       img.src = src;
-      entry = { img, ready: img.decode() };
-      entry.ready.catch(() => pages.delete(src));
+      entry = { p, size, img, ready: img.decode() };
+      pages.set(src, entry);
+      entry.ready.catch(() => {
+        if (pages.get(src) === entry) pages.delete(src);
+      });
     }
     entry.img.fetchPriority = priority;
-    pages.delete(src);
-    pages.set(src, entry);
-    if (pages.size > 9) pages.delete(pages.keys().next().value);
     return entry;
   }
 
+  function discardWhere(test) {
+    for (const [src, entry] of pages) {
+      if (!test(entry)) continue;
+      pages.delete(src);
+      if (!entry.img.complete) entry.img.removeAttribute("src");
+    }
+  }
+
+  function pausePreload() {
+    clearTimeout(preload);
+    preload = null;
+  }
+
+  function schedulePreload() {
+    pausePreload();
+    if (document.hidden) {
+      discardWhere(({ img }) => !img.complete && img.fetchPriority === "low");
+      return;
+    }
+    if (!current || current.request !== revision || current.zoom !== 1) return;
+    const { end, double } = current;
+    const last = Math.min(issue.pages, end + PAGES_AHEAD);
+    if (end >= last || navigator.connection?.saveData) return;
+
+    // Wait for each spread to decode before asking the server for another.
+    const step = double ? 2 : 1;
+    const timer = setTimeout(async () => {
+      for (let p = end + 1; p <= last; p += step) {
+        if (
+          preload !== timer ||
+          !stage.isConnected ||
+          document.hidden ||
+          navigator.connection?.saveData
+        ) return;
+        try {
+          const batch = [image(p, "screen", "low").ready];
+          if (double && p < last) batch.push(image(p + 1, "screen", "low").ready);
+          await Promise.all(batch);
+        } catch {
+          // A cancelled or unavailable page can be retried on demand.
+          return;
+        }
+      }
+    }, 70);
+    preload = timer;
+  }
+  document.addEventListener("visibilitychange", schedulePreload);
+
   function stop() {
     ++revision;
-    clearTimeout(preload);
+    pausePreload();
     animation?.();
     stage.removeAttribute("aria-busy");
     stage.querySelector(".reader-error")?.remove();
     return revision;
   }
 
+  function destroy() {
+    stop();
+    document.removeEventListener("visibilitychange", schedulePreload);
+    discardWhere(() => true);
+    current = null;
+  }
+
   function thumbnails() {
     stop();
+    discardWhere(({ img }) => !img.complete);
     current = null;
     stage.className = "thumbs";
     stage.innerHTML = Array.from(
@@ -49,6 +107,12 @@ export function createBook(stage, issue) {
     const request = stop();
     const size = zoom > 1 ? "full" : "screen";
     const list = page === end ? [page] : [page, end];
+    // Keep the previous spread and reuse in-flight pages on a forward turn.
+    const first = zoom === 1 ? page - 2 : page;
+    const last = zoom === 1 ? end + PAGES_AHEAD : end;
+    discardWhere(({ p, size: cachedSize, img }) =>
+      cachedSize !== size || p < first || p > last || (p < page && !img.complete)
+    );
     const incoming = list.map((p) => image(p, size, "high"));
     stage.setAttribute("aria-busy", "true");
 
@@ -84,16 +148,9 @@ export function createBook(stage, issue) {
     stage.replaceChildren(next);
     stage.scrollTo(0, 0);
     stage.removeAttribute("aria-busy");
-    current = { node: next, page, end, double, zoom };
+    current = { node: next, page, end, double, zoom, request };
     if (flip) animate(old.node, before, next, direction);
-    const first = end + 1;
-    if (zoom === 1 && first <= issue.pages && !navigator.connection?.saveData) {
-      preload = setTimeout(() => {
-        if (!stage.isConnected || request !== revision) return;
-        image(first, size, "low");
-        if (double && first < issue.pages) image(first + 1, size, "low");
-      }, 70);
-    }
+    schedulePreload();
   }
 
   // Turn the outgoing leaf around the binding, with the incoming
@@ -234,5 +291,5 @@ export function createBook(stage, issue) {
       layer.remove();
     };
   }
-  return { show, thumbnails };
+  return { show, thumbnails, destroy };
 }

@@ -105,6 +105,7 @@ const featured = issues.find((issue) => issue.id === featured_id) ?? issues[0];
 let saved = JSON.parse(localStorage.folio || "[]"),
   filter = defaultFilter,
   turn,
+  closeBook,
   back = "#home";
 const count = (n) => n + " publication" + (n === 1 ? "" : "s");
 const save = (id) =>
@@ -266,6 +267,7 @@ function reader(x) {
     range = $(".controls input"),
     buttons = [...document.querySelectorAll(".controls button")];
   const book = createBook(stage, x);
+  closeBook = book.destroy;
   function draw(direction = 0) {
     if (double && page > 1) page -= page % 2;
     const end = double && page > 1 ? Math.min(page + 1, x.pages) : page;
@@ -664,6 +666,8 @@ function route() {
     history.replaceState(null, "", back);
     showMailHelp(publication);
   }
+  closeBook?.();
+  closeBook = null;
   turn = null;
   modal.close();
   const base = location.hash.split("?")[0];
