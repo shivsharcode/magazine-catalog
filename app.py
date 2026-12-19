@@ -171,15 +171,13 @@ def error(e):
 def index():
     photos = {}
     for group in ("Senior", "Junior"):
-        prefix = f"static/{group.lower()}-coordinators"
-        photos[group] = next(
-            (
-                f"/{prefix}.{ext}"
-                for ext in ("webp", "jpg", "png")
-                if (root / f"{prefix}.{ext}").is_file()
-            ),
-            None,
-        )
+        photos[group] = None
+        for ext in ("webp", "jpg", "png"):
+            path = root / "static" / f"{group.lower()}-coordinators.{ext}"
+            if path.is_file():
+                # Refresh replaced photos even when the previous URL is cached.
+                photos[group] = f"/static/{path.name}?v={path.stat().st_mtime_ns}"
+                break
     return render_template(
         "index.html", photos=photos, patreon=os.getenv("PATREON_URL")
     )
