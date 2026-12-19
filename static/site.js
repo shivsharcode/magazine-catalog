@@ -2,6 +2,52 @@ import { createBook } from "./book.js";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   modal = $("dialog");
+
+// Keep a standard mailto draft available if the device blocks app links.
+const mailHelp = $("#mail-help");
+const draft = new URL(mailHelp.querySelector("a").href);
+const recipient = draft.pathname;
+const subject = encodeURIComponent(draft.searchParams.get("subject"));
+const android = /Android/i.test(navigator.userAgent);
+const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const gmailWeb = `https://mail.google.com/mail/?view=cm&fs=1&to=${recipient}&su=${subject}`;
+const fallback = new URL("#email-help", location.href);
+let composeUrl = gmailWeb;
+if (android) {
+  composeUrl = `intent:${recipient}?subject=${subject}#Intent;scheme=mailto;action=android.intent.action.SENDTO;package=com.google.android.gm;S.browser_fallback_url=${encodeURIComponent(fallback.href)};end`;
+} else if (ios) {
+  composeUrl = `googlegmail:///co?to=${recipient}&subject=${subject}`;
+}
+for (const link of [
+  ...document.querySelectorAll("[data-compose]"),
+  ...$("#about").content.querySelectorAll("[data-compose]"),
+]) {
+  link.href = composeUrl;
+  if (composeUrl === gmailWeb) {
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+}
+
+let mailTimer;
+function showMailHelp() {
+  if (!document.hidden && !modal.open && !mailHelp.open) mailHelp.showModal();
+}
+mailHelp.querySelector("button").onclick = () => mailHelp.close();
+mailHelp.querySelector("a").onclick = () => mailHelp.close();
+if (android || ios) {
+  // A successful app handoff hides the page. Never launch a second composer.
+  document.addEventListener("visibilitychange", () => clearTimeout(mailTimer));
+  window.addEventListener("pagehide", () => clearTimeout(mailTimer));
+  document.addEventListener("click", (event) => {
+    clearTimeout(mailTimer);
+    if (event.target.closest("[data-compose]")) {
+      mailTimer = setTimeout(showMailHelp, 1800);
+    }
+  });
+}
+
 // Begin fetching the right banner while the home catalog loads.
 if (["", "#home", "#publications"].includes(location.hash.split("?")[0])) {
   const preload = document.createElement("link");
@@ -96,12 +142,9 @@ function studentBodies() {
     })
     .join("")}</div><div class="directory-results ${papers ? "issues" : "cards"}"></div>`;
   if (papers) {
-    $(".directory-results").insertAdjacentHTML(
-      "beforebegin",
-      `<a class="research-link" href="${$("footer .research-link").hash}">
-        Want to add your Research Paper on Folio? ${I("arrow-up-right")}
-      </a>`,
-    );
+    const requestLink = $("footer .research-link").cloneNode(false);
+    requestLink.innerHTML = `Want to add your Research Paper on Folio? ${I("arrow-up-right")}`;
+    $(".directory-results").before(requestLink);
     publicationGrid(
       issues.filter((x) => x.body === research),
       "No research papers yet.",
@@ -530,7 +573,6 @@ document.onsubmit = async (e) => {
   }
 };
 document.onclick = (e) => {
-  if (e.target.closest(".research-link")?.hash === location.hash) route();
   let b = e.target.closest("button");
   if (!b) return;
   let { tab, save: id, action: a, id: key } = b.dataset;
@@ -608,6 +650,13 @@ document.onclick = (e) => {
   }
 };
 function route() {
+  clearTimeout(mailTimer);
+  mailHelp.close();
+  const emailFallback = location.hash === "#email-help";
+  if (emailFallback) {
+    history.replaceState(null, "", back);
+    showMailHelp();
+  }
   turn = null;
   modal.close();
   const base = location.hash.split("?")[0];
