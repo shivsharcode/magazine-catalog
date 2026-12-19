@@ -522,6 +522,17 @@ dialog::backdrop {
 dialog h2 {
   font-size: 28px;
 }
+#mail-retry {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 5;
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: var(--red);
+  color: white;
+  font-weight: 600;
+}
 #mail-help p {
   line-height: 1.5;
 }

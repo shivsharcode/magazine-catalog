@@ -12,10 +12,11 @@
     <main></main>
     {% set recipient = "itcom@iimamritsar.ac.in" %}
     {% set subject = "Request to add publication on Folio" %}
-    {% set compose = "mailto:" ~ recipient ~ "?subject=" ~ (subject | urlencode) %}
+    {% set contact = "https://mail.google.com/mail/?view=cm&to=" ~ (recipient | urlencode) %}
+    {% set publication = contact ~ "&su=" ~ (subject | urlencode) %}
     <footer>
       <div class="wrap">
-        <a class="research-link" data-compose href="{{ compose }}">
+        <a class="research-link" data-compose="publication" href="{{ publication }}" target="_blank" rel="noopener noreferrer">
           Want to add your research publication here?
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M5 19 19 5M6 5h13v13"/>
@@ -23,7 +24,7 @@
         </a>
         <div class="footer-links">
           <a href="#about">About us</a>
-          <a data-compose href="{{ compose }}">Contact us</a>
+          <a data-compose="contact" href="{{ contact }}" target="_blank" rel="noopener noreferrer">Contact us</a>
           {% if patreon %}
           <a href="{{ patreon }}" target="_blank" rel="noopener">Support us</a>
           {% else %}
@@ -37,7 +38,7 @@
         <div class="label">About us</div>
         <h1>The IT Committee</h1>
         <p>We’re the student team behind Folio at IIM Amritsar. We built this library so that a newsletter, a club magazine or a research paper can find readers long after its release.</p>
-        <p>We help student bodies get publishing access, maintain the reader and manage research submissions. If you need help publishing an issue or reading one, <a class="inline-link" data-compose href="{{ compose }}">contact the IT Committee</a>.</p>
+        <p>We help student bodies get publishing access, maintain the reader and manage research submissions. If you need help publishing an issue or reading one, <a class="inline-link" data-compose="contact" href="{{ contact }}" target="_blank" rel="noopener noreferrer">contact the IT Committee</a>.</p>
       </section>
       <section class="coordinators">
         <h2>Meet our coordinators</h2>
@@ -62,14 +63,17 @@
       </section>
     </template>
     <dialog></dialog>
+    <button id="mail-retry" type="button" hidden>Gmail didn’t open?</button>
     <dialog id="mail-help" aria-labelledby="mail-heading">
       <h2 id="mail-heading">Contact the IT Committee</h2>
       <p>If Gmail didn’t open, use your default email app or copy these details.</p>
       <small>To</small>
       <strong>{{ recipient }}</strong>
-      <small>Subject</small>
-      <strong>{{ subject }}</strong>
-      <a class="btn" href="{{ compose }}">Open email app</a>
+      <div id="mail-subject" hidden>
+        <small>Subject</small>
+        <strong>{{ subject }}</strong>
+      </div>
+      <a class="btn" href="mailto:{{ recipient }}">Open email app</a>
       <button type="button">Close</button>
     </dialog>
   </body>

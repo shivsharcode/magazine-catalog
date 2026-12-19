@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+from html import unescape
 from pathlib import Path
 
 import requests
@@ -179,11 +180,14 @@ for attempt in range(12):
         for group in ("senior", "junior"):
             assert f'/static/{group}-coordinators.webp' in html
         print("::notice::Verified both coordinator photos in the About Us template")
-        asset = "publication request links"
-        draft = "mailto:itcom@iimamritsar.ac.in?subject=Request%20to%20add%20publication%20on%20Folio"
-        assert html.count(f'data-compose href="{draft}"') >= 3
+        asset = "Gmail compose links"
+        contact = "https://mail.google.com/mail/?view=cm&to=itcom%40iimamritsar.ac.in"
+        publication = contact + "&su=Request%20to%20add%20publication%20on%20Folio"
+        links = unescape(html)
+        assert f'data-compose="publication" href="{publication}"' in links
+        assert links.count(f'data-compose="contact" href="{contact}"') == 2
         assert 'id="mail-help"' in html
-        print("::notice::Verified publication request recipient, subject and email fallback")
+        print("::notice::Verified publication drafts and subject-free contact links")
         asset = "catalog"
         verify_catalog(base)
         print(f"::notice::Verified live catalog {base}")

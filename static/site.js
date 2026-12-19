@@ -3,50 +3,63 @@ const $ = (s) => document.querySelector(s),
   main = $("main"),
   modal = $("dialog");
 
-// Keep a standard mailto draft available if the device blocks app links.
+// Desktop links work directly, even before the app finishes loading.
 const mailHelp = $("#mail-help");
-const draft = new URL(mailHelp.querySelector("a").href);
-const recipient = draft.pathname;
-const subject = encodeURIComponent(draft.searchParams.get("subject"));
+const mailRetry = $("#mail-retry");
+const mailApp = mailHelp.querySelector("a");
+const recipient = new URL(mailApp.href).pathname;
+const subject = encodeURIComponent($("#mail-subject strong").textContent);
 const android = /Android/i.test(navigator.userAgent);
 const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const gmailWeb = `https://mail.google.com/mail/?view=cm&fs=1&to=${recipient}&su=${subject}`;
-const fallback = new URL("#email-help", location.href);
-let composeUrl = gmailWeb;
-if (android) {
-  composeUrl = `intent:${recipient}?subject=${subject}#Intent;scheme=mailto;action=android.intent.action.SENDTO;package=com.google.android.gm;S.browser_fallback_url=${encodeURIComponent(fallback.href)};end`;
-} else if (ios) {
-  composeUrl = `googlegmail:///co?to=${recipient}&subject=${subject}`;
-}
-for (const link of [
-  ...document.querySelectorAll("[data-compose]"),
-  ...$("#about").content.querySelectorAll("[data-compose]"),
-]) {
-  link.href = composeUrl;
-  if (composeUrl === gmailWeb) {
-    link.target = "_blank";
-    link.rel = "noopener";
+if (android || ios) {
+  for (const link of [
+    ...document.querySelectorAll("[data-compose]"),
+    ...$("#about").content.querySelectorAll("[data-compose]"),
+  ]) {
+    const publication = link.dataset.compose === "publication";
+    link.removeAttribute("target");
+    if (android) {
+      const fallback = new URL(publication ? "#email-help" : "#contact-help", location.href);
+      const query = publication ? `?subject=${subject}` : "";
+      link.href = `intent:${recipient}${query}#Intent;scheme=mailto;action=android.intent.action.SENDTO;package=com.google.android.gm;S.browser_fallback_url=${encodeURIComponent(fallback.href)};end`;
+    } else {
+      const query = publication ? `&subject=${subject}` : "";
+      link.href = `googlegmail:///co?to=${recipient}${query}`;
+    }
   }
 }
 
 let mailTimer;
-function showMailHelp() {
-  if (!document.hidden && !modal.open && !mailHelp.open) mailHelp.showModal();
+function showMailHelp(publication) {
+  if (document.hidden || modal.open || mailHelp.open) return;
+  $("#mail-subject").hidden = !publication;
+  mailApp.href = `mailto:${recipient}` + (publication ? `?subject=${subject}` : "");
+  mailHelp.showModal();
+}
+function clearMailHelp() {
+  clearTimeout(mailTimer);
+  mailRetry.hidden = true;
 }
 mailHelp.querySelector("button").onclick = () => mailHelp.close();
-mailHelp.querySelector("a").onclick = () => mailHelp.close();
-if (android || ios) {
-  // A successful app handoff hides the page. Never launch a second composer.
-  document.addEventListener("visibilitychange", () => clearTimeout(mailTimer));
-  window.addEventListener("pagehide", () => clearTimeout(mailTimer));
-  document.addEventListener("click", (event) => {
-    clearTimeout(mailTimer);
-    if (event.target.closest("[data-compose]")) {
-      mailTimer = setTimeout(showMailHelp, 1800);
+mailApp.onclick = () => mailHelp.close();
+document.addEventListener("visibilitychange", clearMailHelp);
+window.addEventListener("pagehide", clearMailHelp);
+document.addEventListener("click", (event) => {
+  clearMailHelp();
+  const link = event.target.closest("[data-compose]");
+  if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const publication = link.dataset.compose === "publication";
+  mailTimer = setTimeout(() => {
+    if (android || ios) {
+      showMailHelp(publication);
+    } else if (!document.hidden && document.hasFocus()) {
+      // A new tab may open in the background. Offer help without interrupting it.
+      mailRetry.onclick = () => showMailHelp(publication);
+      mailRetry.hidden = false;
     }
-  });
-}
+  }, 1800);
+});
 
 // Begin fetching the right banner while the home catalog loads.
 if (["", "#home", "#publications"].includes(location.hash.split("?")[0])) {
@@ -650,12 +663,12 @@ document.onclick = (e) => {
   }
 };
 function route() {
-  clearTimeout(mailTimer);
+  clearMailHelp();
   mailHelp.close();
-  const emailFallback = location.hash === "#email-help";
-  if (emailFallback) {
+  const publication = location.hash === "#email-help";
+  if (publication || location.hash === "#contact-help") {
     history.replaceState(null, "", back);
-    showMailHelp();
+    showMailHelp(publication);
   }
   turn = null;
   modal.close();
