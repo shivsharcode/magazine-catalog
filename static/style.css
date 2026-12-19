@@ -1086,7 +1086,7 @@ main .research-link:hover {
 }
 .research-link {
   font:
-    600 21px Serif4,
+    600 18px Serif4,
     serif;
   letter-spacing: -0.5px;
   color: var(--red);
@@ -1101,7 +1101,7 @@ main .research-link {
   border: 1px solid #efcf99;
   border-radius: 12px;
   color: #77261e;
-  font: 600 clamp(18px, 2vw, 20px)/1.35 DM, sans-serif;
+  font: 600 clamp(18px, 1vw, 20px)/1.35 DM, sans-serif;
   letter-spacing: -0.3px;
   gap: 16px;
 }
